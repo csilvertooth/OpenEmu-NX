@@ -1042,6 +1042,10 @@ class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
         NSWorkspace.shared.open(URL(string: AppDelegate.feedbackAddress)!)
     }
 
+    @IBAction func reviewCrashReport(_ sender: AnyObject?) {
+        Task { @MainActor in NXCrashReporter.chooseFile() }
+    }
+
     @IBAction func showReportBug(_ sender: AnyObject?) {
         let macOSVersion = ProcessInfo.processInfo.operatingSystemVersionString
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
@@ -1436,6 +1440,10 @@ extension AppDelegate: NSMenuDelegate {
         // before any modal alerts appear. Showing a runModal alert before the window
         // rendered caused a CA transaction hang on macOS 26 (OPENEM-SILICON-8 et al).
         SentryService.configureIfNeeded()
+        let crashItem = NSMenuItem(title: "Review Crash Report…", action: #selector(reviewCrashReport(_:)), keyEquivalent: "")
+        crashItem.target = self
+        helpMenu.addItem(crashItem)
+        Task { @MainActor in NXCrashReporter.checkOnLaunch() }
         removeIncompatibleSaveStates(from: database)
 
         let userDefaultsController = NSUserDefaultsController.shared

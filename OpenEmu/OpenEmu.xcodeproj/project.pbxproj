@@ -169,6 +169,7 @@
 		1E4B7FC710DE4156A46DAB79 /* OEWiiSystemController.m in Sources */ = {isa = PBXBuildFile; fileRef = 60C6AA00A0A44B609186B94D /* OEWiiSystemController.m */; };
 		22477F282F81F85500C2A0BD /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = 22477F272F81F85500C2A0BD /* Sentry */; };
 		22477F2A2F81F99300C2A0BD /* SentryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22477F292F81F99300C2A0BD /* SentryService.swift */; };
+		E99B789A12341234AA100001 /* NXCrashReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E99B789A12341234AA100002 /* NXCrashReport.swift */; };
 		22477F2B2F82A00000C2A0BD /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = 22477F2C2F82A00000C2A0BD /* Sentry */; };
 		277CBA3719DE54200059A2C1 /* OpenEmuSystem.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C6D120C417112E1300E868A8 /* OpenEmuSystem.framework */; };
 		277CBA4A19DE54A80059A2C1 /* OEIntellivisionSystemResponder.m in Sources */ = {isa = PBXBuildFile; fileRef = 277CBA4819DE54A80059A2C1 /* OEIntellivisionSystemResponder.m */; };
@@ -1270,6 +1271,7 @@
 		1E2F3DB910DEAB4C0019AA84 /* OEVersionMigrationController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = OEVersionMigrationController.h; sourceTree = "<group>"; };
 		1E2F3DBA10DEAB4C0019AA84 /* OEVersionMigrationController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = OEVersionMigrationController.m; sourceTree = "<group>"; };
 		22477F292F81F99300C2A0BD /* SentryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentryService.swift; sourceTree = "<group>"; };
+		E99B789A12341234AA100002 /* NXCrashReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NXCrashReport.swift; sourceTree = "<group>"; };
 		277CBA4519DE54200059A2C1 /* Intellivision.oesystemplugin */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = Intellivision.oesystemplugin; sourceTree = BUILT_PRODUCTS_DIR; };
 		277CBA4719DE54A80059A2C1 /* OEIntellivisionSystemResponder.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = OEIntellivisionSystemResponder.h; sourceTree = "<group>"; };
 		277CBA4819DE54A80059A2C1 /* OEIntellivisionSystemResponder.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = OEIntellivisionSystemResponder.m; sourceTree = "<group>"; };
@@ -2896,6 +2898,7 @@
 			isa = PBXGroup;
 			children = (
 				22477F292F81F99300C2A0BD /* SentryService.swift */,
+				E99B789A12341234AA100002 /* NXCrashReport.swift */,
 				5AECA14A1BE1D26700C3B4E2 /* Swift Bridging Header */,
 				2A37F4ABFDCFA73011CA2CEA /* Sources */,
 				C67118201363687A0034379A /* System Plugins */,
@@ -6562,6 +6565,7 @@
 				05888F3A25A0373300286232 /* ShaderParametersViewController.swift in Sources */,
 				8F80217A24F45E4800DC82E3 /* ControlsScroller.swift in Sources */,
 				22477F2A2F81F99300C2A0BD /* SentryService.swift in Sources */,
+				E99B789A12341234AA100001 /* NXCrashReport.swift in Sources */,
 				EFBD5D7814EFE19A00FBD1E0 /* NSColor+OEAdditions.swift in Sources */,
 				8F3A184E2860B5D9008A7AC9 /* OELibraryDatabase+Moving.swift in Sources */,
 				EFBD5D7F14EFE26300FBD1E0 /* OEGridView.m in Sources */,
@@ -8612,8 +8616,8 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				NX_APP_VERSION = 0.1.9-tv-netplay-test.1;
-				NX_APP_BUILD = 127;
+				NX_APP_VERSION = 0.1.9-tv-netplay-test.10;
+				NX_APP_BUILD = 137;
 				MARKETING_VERSION = "$(NX_APP_VERSION)";
 				PRODUCT_BUNDLE_IDENTIFIER = net.azimuthsystems.OpenEmuNX.debug;
 				PRODUCT_NAME = OpenEmu;
@@ -8659,8 +8663,8 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				NX_APP_VERSION = 0.1.9;
-				NX_APP_BUILD = 128;
+				NX_APP_VERSION = 0.9;
+				NX_APP_BUILD = 138;
 				MARKETING_VERSION = "$(NX_APP_VERSION)";
 				PRODUCT_BUNDLE_IDENTIFIER = net.azimuthsystems.OpenEmuNX;
 				PRODUCT_NAME = OpenEmu;

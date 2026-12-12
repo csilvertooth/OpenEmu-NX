@@ -37,6 +37,7 @@ final class ControlsButtonSetupView: NSView {
     
     private var sections: [Section]!
     private var orderedKeys: [String]!
+    private(set) var gameplayKeys = [String]()
     private var keyToButtonMap: [String: ControlsKeyButton]!
     
     private var _selectedKey: String?
@@ -85,6 +86,7 @@ final class ControlsButtonSetupView: NSView {
         sections = parser.sections
         keyToButtonMap = parser.keyToButtonMap
         orderedKeys = parser.orderedKeys
+        gameplayKeys = parser.gameplayKeys
         cachedSectionHeights = []
         cachedSectionHeightsWidth = -1
         for (key, button) in keyToButtonMap {
@@ -218,14 +220,7 @@ final class ControlsButtonSetupView: NSView {
                     
                     var labelRect = NSRect(x: leftGap, y: buttonRect.origin.y + buttonRect.size.height / 2 + 1, width: width - leftGap - labelButtonSpacing - buttonWidth, height: 100000).integral
 
-                    var labelFitSize = label.cell?.cellSize(forBounds: labelRect) ?? .zero
-                    if labelFitSize.height > 30 {
-                        // If the label size returned is too tall, enlarge the
-                        // label to attempt fitting in 2 lines anyway
-                        labelRect.origin.x -= 5
-                        labelRect.size.width += 5
-                        labelFitSize = label.cell?.cellSize(forBounds: labelRect) ?? .zero
-                    }
+                    let labelFitSize = label.cell?.cellSize(forBounds: labelRect) ?? .zero
                     labelRect.origin.y -= labelFitSize.height / 2
                     labelRect.size.height = labelFitSize.height
 
@@ -275,14 +270,10 @@ final class ControlsButtonSetupView: NSView {
         // label rect before measuring it — without it, a fractional width
         // (common on Retina/resizable panes) can make this predict a
         // different wrapped line count than layoutSubviews actually renders.
-        var labelRect = NSRect(x: 0, y: 0,
+        let labelRect = NSRect(x: 0, y: 0,
                                 width: width - leftGap - labelButtonSpacing - buttonWidth,
                                 height: 100000).integral
-        var fitSize = label.cell?.cellSize(forBounds: labelRect) ?? .zero
-        if fitSize.height > 30 {
-            labelRect.size.width += 5
-            fitSize = label.cell?.cellSize(forBounds: labelRect) ?? .zero
-        }
+        let fitSize = label.cell?.cellSize(forBounds: labelRect) ?? .zero
         return max(itemHeight, fitSize.height)
     }
 
@@ -448,6 +439,7 @@ private class ControlsSetupViewParser {
     var sections = [Section]()
     var keyToButtonMap = [String: ControlsKeyButton]()
     var orderedKeys = [String]()
+    var gameplayKeys = [String]()
     
     init(target: ControlsButtonSetupView) {
         self.target = target
@@ -486,6 +478,8 @@ private class ControlsSetupViewParser {
                 elementGroups.append(currentGroup)
             }
             
+            // The system supplies gameplay controls before the global shortcuts.
+            if i == 0 { gameplayKeys = orderedKeys }
             sections.append(
                 Section(
                     numberOfRows: numberOfRows,

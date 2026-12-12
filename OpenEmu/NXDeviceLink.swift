@@ -38,9 +38,64 @@ struct NXGuestLaunch {
     }
 }
 
+struct NXTVFirmwareTarget: Hashable {
+    let core: String
+    let name: String
+    let size: Int
+    let md5: String
+
+    static func catalog(_ rows: [[String:Any]]) -> [Self] {
+        var targets = [Self]()
+        for row in rows {
+            guard let core = row["id"] as? String, let files = row["files"] as? [[String:Any]] else { continue }
+            for file in files {
+                guard let name = file["name"] as? String, let size = file["size"] as? Int,
+                      let md5 = file["md5"] as? String else { continue }
+                targets.append(Self(core: core, name: name, size: size, md5: md5))
+            }
+        }
+        return targets
+    }
+
+    static func match(_ data: Data, in targets: [Self], selectedCore: String?) -> Self? {
+        let digest = Insecure.MD5.hash(data: data).map { String(format:"%02x",$0) }.joined()
+        let matches = targets.filter { $0.size == data.count && $0.md5 == digest }
+        if matches.count == 1 { return matches.first }
+        // Never guess if a future catalog shares a BIOS across cores.
+        let selected = matches.filter { $0.core == selectedCore }
+        return selected.count == 1 ? selected.first : nil
+    }
+}
+
+// Legacy inventories only carried a display label. Prefer the stable core ID.
+enum NXTVConsole {
+    static func identifier(_ name:String) -> String? {
+        switch name.trimmingCharacters(in:.whitespacesAndNewlines).lowercased() {
+        case "snes", "super nintendo", "super nintendo (snes)", "super nintendo entertainment system", "openemu.system.snes": return "openemu.system.snes"
+        case "nes", "nintendo", "nintendo (nes)", "nintendo entertainment system", "nintendo entertainment system (nes)", "openemu.system.nes": return "openemu.system.nes"
+        default: return nil
+        }
+    }
+    static func name(_ label:String, id:String? = nil) -> String {
+        switch id ?? identifier(label) {
+        case "openemu.system.snes": return "Super Nintendo (SNES)"
+        case "openemu.system.nes": return "Nintendo (NES)"
+        default: return label
+        }
+    }
+    static func normalized(_ entry:[String:Any]) -> [String:Any] {
+        guard let label=entry["system"] as? String else{return entry}
+        var result=entry
+        result["system"]=name(label,id:entry["systemIdentifier"] as? String)
+        return result
+    }
+}
+
 enum NXDeviceLink {
     static let service = "_nx-library._tcp"
     static let chunk = 64 * 1024
+    // One type byte and a big-endian offset, within the existing frame limit.
+    static let binaryChunk = 256 * 1024 - 5
     // Six letters, excluding glyphs easily confused with 0 or 1 on a TV.
     static let pairingAlphabet=Array("ABCDEFGHJKMNPQRSTUVWXYZ")
     static func newPairingCode()->String {
@@ -250,10 +305,20 @@ enum NXPairing {
     let connection:NWConnection
     var handler:(([String:Any]) async throws -> [String:Any])?
     var ended:(()->Void)?
+    // Keep the TV awake through the final acknowledgement, including its send.
+    var afterReply:(@MainActor ()->Void)?
     // TV handlers process requests serially and reply in order. Only game
     // chunks can be pipelined. Drain all replies before cancel or finish.
     private var chunkEnds: [Int] = []
     private var chunkError: Error?
+    private var verification: ((Int)->Void)?
+    private var copying=false
+    func cancelPendingCopy() {
+        if copying && pending != nil {close(CancellationError())}
+    }
+    func reportVerification(_ percent:Int) {
+        if !closed {send(["verifying":percent])}
+    }
     private var pending:CheckedContinuation<[String:Any],Error>?
     private var ready:CheckedContinuation<Void,Error>?
     private var timeout:Task<Void,Never>?
@@ -292,17 +357,24 @@ enum NXPairing {
     private func armTimeout(_ seconds:UInt64=60,connecting:Bool=false){timeout?.cancel();timeout=Task{[weak self] in
         try? await Task.sleep(nanoseconds:seconds*1_000_000_000);guard !Task.isCancelled,let self else{return}
         if let path=connection.currentPath,path.status == .unsatisfied,let error=NXDeviceLink.connectionPermissionError(path.unsatisfiedReason){close(error);return}
-        close(NXDeviceLink.error(connecting ? "The TV did not respond before the connection timed out. Your saved pairing is unchanged. Check Connection can help distinguish permission, discovery and network problems." : "The transfer timed out. Reconnect and try again."))
+        close(NXDeviceLink.error(connecting ? "The TV did not respond before the connection timed out. Your saved pairing is unchanged. Check Connection can help distinguish permission, discovery and network problems." : "The transfer timed out. Keep OpenEmu-NX open on Apple TV, reconnect and retry."))
     }}
-    func request(_ object:[String:Any]) async throws -> [String:Any] {
+    func request(_ object:[String:Any], verification:((Int)->Void)? = nil) async throws -> [String:Any] {
         guard pending==nil,!closed else{throw NXDeviceLink.error("Device is busy or disconnected.")}
+        let action=object["action"] as? String
+        copying = action=="finish" || action=="begin"
+        self.verification=verification
+        defer { copying=false;self.verification=nil }
         return try await withCheckedThrowingContinuation { continuation in
-            pending=continuation;armTimeout((object["action"] as? String)=="finish" ? 300:60);send(object)
+            pending=continuation;armTimeout(copying ? 25:60);send(object)
         }
     }
-    func uploadGame(rom: FileHandle, size: Int, artwork: Data, window: Int = 16,
+    func uploadGame(rom: FileHandle, size: Int, artwork: Data, window: Int = 16, binary:Bool=false,
                     acknowledged: (Int) -> Void = { _ in }) async throws {
         guard (1...16).contains(window), size > 0 else { throw NXDeviceLink.error("Invalid upload size.") }
+        copying=true
+        defer {copying=false}
+        let limit=binary ? NXDeviceLink.binaryChunk:NXDeviceLink.chunk
         var romOffset = 0, artOffset = 0
         while romOffset < size || artOffset < artwork.count {
             try Task.checkCancellation()
@@ -313,7 +385,7 @@ enum NXPairing {
                 if romOffset < size {
                     kind = "rom"
                     offset = romOffset
-                    guard let data = try rom.read(upToCount: min(NXDeviceLink.chunk, size - offset)), !data.isEmpty else {
+                    guard let data = try rom.read(upToCount: min(limit, size - offset)), !data.isEmpty else {
                         throw NXDeviceLink.error("The game changed while sending.")
                     }
                     bytes = data
@@ -321,11 +393,19 @@ enum NXPairing {
                 } else if artOffset < artwork.count {
                     kind = "art"
                     offset = artOffset
-                    artOffset = min(offset + NXDeviceLink.chunk, artwork.count)
+                    artOffset = min(offset + limit, artwork.count)
                     bytes = artwork.subdata(in: offset..<artOffset)
                 } else { break }
-                let message: [String: Any] = ["action":"chunk", "kind":kind, "offset":offset, "data":bytes.base64EncodedString()]
-                let data = try JSONSerialization.data(withJSONObject: message, options: .withoutEscapingSlashes)
+                var data:Data
+                if binary {
+                    data=Data([kind=="rom" ? 1:2])
+                    var position=UInt32(offset).bigEndian
+                    withUnsafeBytes(of:&position){data.append(contentsOf:$0)}
+                    data.append(bytes)
+                }else{
+                    let message:[String:Any]=["action":"chunk","kind":kind,"offset":offset,"data":bytes.base64EncodedString()]
+                    data=try JSONSerialization.data(withJSONObject:message,options:.withoutEscapingSlashes)
+                }
                 packets.append((data, offset + bytes.count))
             }
             // The continuation is resumed only after the last acknowledgement,
@@ -334,7 +414,7 @@ enum NXPairing {
                 pending = continuation
                 chunkEnds = packets.reversed().map { $0.1 }
                 chunkError = nil
-                armTimeout()
+                armTimeout(25)
                 for (data, _) in packets { sendPacket(data) }
             } as [String: Any]
             acknowledged(romOffset + artOffset)
@@ -343,20 +423,21 @@ enum NXPairing {
         guard try rom.read(upToCount: 1)?.isEmpty != false else { throw NXDeviceLink.error("The game changed while sending.") }
     }
 
-    private func send(_ object:[String:Any]) {
+    private func send(_ object:[String:Any],completion:(@MainActor ()->Void)?=nil) {
         do {
-            sendPacket(try JSONSerialization.data(withJSONObject: object))
-        } catch { close(error) }
+            sendPacket(try JSONSerialization.data(withJSONObject: object),completion:completion)
+        } catch { close(error);completion?() }
     }
-    private func sendPacket(_ data: Data) {
+    private func sendPacket(_ data: Data,completion:(@MainActor ()->Void)?=nil) {
         do {
             guard data.count<=256*1024 else{throw NXDeviceLink.error("Message exceeds transfer limit.")}
             var length=UInt32(data.count).bigEndian
             var packet=withUnsafeBytes(of:&length){Data($0)};packet.append(data)
             connection.send(content:packet,completion:.contentProcessed{[weak self] error in
                 if let error {Task{@MainActor in self?.close(error)}}
+                if let completion {Task{@MainActor in completion()}}
             })
-        } catch {close(error)}
+        } catch {close(error);completion?()}
     }
     private func receiveHeader(){receive(4){[weak self] data in
         let n=data.reduce(0){($0<<8)|Int($1)}
@@ -368,14 +449,33 @@ enum NXPairing {
             MainActor.assumeIsolated {
                 guard let self,!self.closed else{return}
                 guard error==nil,let data,data.count==length else{self.close(error ?? NXDeviceLink.error("Transfer interrupted; original files are unchanged."));return}
-                self.armTimeout(300);done(data)
+                self.armTimeout(self.pending == nil ? 300 : (self.copying ? 25:60));done(data)
             }
         }
     }
     private func message(_ data:Data){
-        guard let object=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any] else{close(NXDeviceLink.error("Invalid device response."));return}
+        let object:[String:Any]
+        if handler != nil, data.count>5, data.first==1 || data.first==2 {
+            let offset=data.dropFirst().prefix(4).reduce(0){($0<<8)|Int($1)}
+            object=["action":"chunk","kind":data.first==1 ? "rom":"art","offset":offset,"bytes":Data(data.dropFirst(5))]
+        }else if let decoded=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any] {
+            object=decoded
+        }else{close(NXDeviceLink.error("Invalid device response."));return}
+        if let verification,let percent=object["verifying"] as? Int,(0...100).contains(percent){
+            verification(percent)
+            receiveHeader()
+            return
+        }
         if let handler {
-            Task {do{send(try await handler(object))}catch{send(["error":error.localizedDescription,"error_kind":NXDeviceLink.isAuthenticationFailure(error) ? "authentication":"operation"])};receiveHeader()}
+            Task {
+                let response:[String:Any]
+                do {response=try await handler(object)}
+                catch {response=["error":error.localizedDescription,"error_kind":NXDeviceLink.isAuthenticationFailure(error) ? "authentication":"operation"]}
+                let completion=afterReply
+                afterReply=nil
+                send(response,completion:completion)
+                receiveHeader()
+            }
         } else {
             if let end = chunkEnds.popLast() {
                 if chunkError == nil, object["received"] as? Int != end {
@@ -383,6 +483,7 @@ enum NXPairing {
                 }
                 if !chunkEnds.isEmpty { receiveHeader(); return }
                 if let error = chunkError {
+                    armTimeout(300)
                     chunkError = nil
                     let continuation = pending
                     pending = nil
@@ -391,6 +492,7 @@ enum NXPairing {
                     return
                 }
             }
+            armTimeout(300)
             let continuation=pending;pending=nil
             if let error=object["error"] as? String {continuation?.resume(throwing:object["error_kind"] as? String=="authentication" ? NXDeviceLink.authenticationError():NXDeviceLink.error(error))}else{continuation?.resume(returning:object)}
             receiveHeader()
@@ -432,6 +534,15 @@ enum NXDiscBundle {
     }
     private static func header(_ data:Data)->Data {var size=UInt32(data.count).bigEndian;return magic+withUnsafeBytes(of:&size){Data($0)}+data}
     static func prepare(_ source:URL)throws->Prepared {
+        let url=FileManager.default.temporaryDirectory.appendingPathComponent("nx-disc-"+UUID().uuidString+".nxdisc")
+        try Data().write(to:url)
+        do {
+            let output=try FileHandle(forWritingTo:url);defer{try? output.close()}
+            let sha=try packageHash(source,output:output)
+            return Prepared(url:url,sha256:sha,size:Int(try output.offset()))
+        } catch {try? FileManager.default.removeItem(at:url);throw error}
+    }
+    static func packageHash(_ source:URL,output:FileHandle?=nil)throws->String {
         let ext=source.pathExtension.lowercased()
         guard ["cue","iso","bin"].contains(ext),safe(source.lastPathComponent) else{throw NXDeviceLink.error("Use an uncompressed CUE with BIN/WAV tracks, or a single ISO/BIN image. CHD is not supported by this TV core yet.")}
         let parent=source.deletingLastPathComponent().resolvingSymlinksInPath()
@@ -446,24 +557,38 @@ enum NXDiscBundle {
         let manifest=Manifest(entry:source.lastPathComponent,files:files);try validate(manifest)
         let encoder=JSONEncoder();encoder.outputFormatting = .sortedKeys;let metadata=try encoder.encode(manifest)
         guard metadata.count<=32768 else{throw NXDeviceLink.error("The CD media manifest is too large.")}
-        let url=FileManager.default.temporaryDirectory.appendingPathComponent("nx-disc-"+UUID().uuidString+".nxdisc");try Data().write(to:url)
-        do{
-            let output=try FileHandle(forWritingTo:url);defer{try? output.close()};try output.write(contentsOf:header(metadata))
-            for file in files{let input=try FileHandle(forReadingFrom:parent.appendingPathComponent(file.name));defer{try? input.close()};while try autoreleasepool(invoking:{try Task.checkCancellation();guard let data=try input.read(upToCount:1024*1024),!data.isEmpty else{return false};try output.write(contentsOf:data);return true}){}}
-            try output.synchronize();let size=(try url.resourceValues(forKeys:[.fileSizeKey])).fileSize!
-            return Prepared(url:url,sha256:try hashFile(url),size:size)
-        }catch{try? FileManager.default.removeItem(at:url);throw error}
+        var digest=SHA256()
+        let prefix=header(metadata)
+        digest.update(data:prefix);try output?.write(contentsOf:prefix)
+        for file in files {
+            let input=try FileHandle(forReadingFrom:parent.appendingPathComponent(file.name));defer{try? input.close()}
+            var remaining=file.size
+            while remaining>0 {
+                try Task.checkCancellation()
+                guard let data=try autoreleasepool(invoking:{try input.read(upToCount:min(1024*1024,remaining))}),!data.isEmpty else{throw NXDeviceLink.error("Disc changed during preparation.")}
+                remaining-=data.count
+                digest.update(data:data)
+                try output?.write(contentsOf:data)
+            }
+            guard try input.read(upToCount:1)?.isEmpty != false else{throw NXDeviceLink.error("Disc changed during preparation.")}
+        }
+        return digest.finalize().map{String(format:"%02x",$0)}.joined()
     }
-    static func unpack(_ package:URL,to directory:URL,expected:String)throws {
+    static func unpack(_ package:URL,to directory:URL,expected:String,progress:(Int)->Void={_ in})throws {
         let input=try FileHandle(forReadingFrom:package);defer{try? input.close()}
         guard try input.read(upToCount:8)==magic,let length=try input.read(upToCount:4),length.count==4 else{throw NXDeviceLink.error("Invalid CD bundle header.")}
         let n=length.reduce(0){($0<<8)|Int($1)};guard n>0,n<=32768,let metadata=try input.read(upToCount:n),metadata.count==n else{throw NXDeviceLink.error("Invalid CD bundle manifest.")}
         let manifest=try JSONDecoder().decode(Manifest.self,from:metadata);try validate(manifest)
+        var completed=0,throttle=NXTransferProgress()
+        let total=manifest.files.reduce(0){$0+$1.size}
         var packageDigest=SHA256();packageDigest.update(data:magic+length+metadata)
         try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
         for file in manifest.files{
             let url=directory.appendingPathComponent(file.name);try Data().write(to:url);let output=try FileHandle(forWritingTo:url);defer{try? output.close()};var remaining=file.size;var digest=SHA256()
-            while remaining>0{try autoreleasepool{guard let data=try input.read(upToCount:min(1024*1024,remaining)),!data.isEmpty else{throw NXDeviceLink.error("Truncated CD media file.")};try output.write(contentsOf:data);digest.update(data:data);packageDigest.update(data:data);remaining-=data.count}}
+            while remaining>0{try autoreleasepool{try Task.checkCancellation();guard let data=try input.read(upToCount:min(1024*1024,remaining)),!data.isEmpty else{throw NXDeviceLink.error("Truncated CD media file.")};try output.write(contentsOf:data);digest.update(data:data);packageDigest.update(data:data);remaining-=data.count
+                completed+=data.count
+                if throttle.shouldPublish(completed:completed,total:total){progress(100*completed/total)}
+            }}
             guard digest.finalize().map({String(format:"%02x",$0)}).joined()==file.sha256 else{throw NXDeviceLink.error("CD track checksum failed.")}
         }
         guard (try input.read(upToCount:1))?.isEmpty != false else{throw NXDeviceLink.error("Unexpected trailing CD data.")}
@@ -478,13 +603,18 @@ enum NXDiscBundle {
         let refs=try cueFiles(Data(contentsOf:directory.appendingPathComponent(manifest.entry)))
         guard refs.allSatisfy({name in manifest.files.contains{$0.name==name && $0.name != manifest.entry}}) else{throw NXDeviceLink.error("A CUE track is missing from the media set.")}
     }
-    static func verify(_ directory:URL,expected:String)throws->URL {
+    static func verify(_ directory:URL,expected:String,progress:(Int)->Void={_ in})throws->URL {
+        var completed=0,throttle=NXTransferProgress()
         let data=try Data(contentsOf:directory.appendingPathComponent(".nxmanifest"));guard data.count<=32768 else{throw NXDeviceLink.error("Invalid CD manifest.")}
         let manifest=try JSONDecoder().decode(Manifest.self,from:data);try validate(manifest);var digest=SHA256();digest.update(data:header(data))
+        let total=manifest.files.reduce(0){$0+$1.size}
         for file in manifest.files{
             let url=directory.appendingPathComponent(file.name),v=try url.resourceValues(forKeys:[.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey])
             guard v.isRegularFile==true,v.isSymbolicLink != true,v.fileSize==file.size else{throw NXDeviceLink.error("CD media is missing or changed: \(file.name)")}
-            let input=try FileHandle(forReadingFrom:url);defer{try? input.close()};while try autoreleasepool(invoking:{guard let bytes=try input.read(upToCount:1024*1024),!bytes.isEmpty else{return false};digest.update(data:bytes);return true}){}
+            let input=try FileHandle(forReadingFrom:url);defer{try? input.close()};while try autoreleasepool(invoking:{try Task.checkCancellation();guard let bytes=try input.read(upToCount:1024*1024),!bytes.isEmpty else{return false};digest.update(data:bytes)
+                completed+=bytes.count
+                if throttle.shouldPublish(completed:completed,total:total){progress(100*completed/total)}
+                return true}){}
         }
         guard digest.finalize().map({String(format:"%02x",$0)}).joined()==expected else{throw NXDeviceLink.error("CD media checksum does not match. Transfer the game again.")}
         try validateReferences(manifest,in:directory)

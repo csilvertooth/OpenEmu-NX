@@ -35,6 +35,19 @@ final class PrefControlsController: NSViewController {
     private let keyboardBindingsIsSelectedKey = "OEKeyboardBindingsIsSelectedKey"
     private let keyboardMenuItemRepresentedObject = "org.openemu.Bindings.Keyboard"
     
+    private lazy var setAllButton = NXDesignButton(title: "Set All", target: self, action: #selector(toggleSetAll))
+    private var remainingKeys = [String]() {
+        didSet { setAllButton.title = remainingKeys.isEmpty ? "Set All" : "Stop Mapping" }
+    }
+
+    @objc private func toggleSetAll() {
+        let start = remainingKeys.isEmpty
+        selectedKey = nil
+        guard start else { return }
+        remainingKeys = controlsSetupView.gameplayKeys
+        selectedKey = remainingKeys.first
+    }
+
     private var _selectedKey: String?
     var selectedKey: String? {
         get {
@@ -43,6 +56,7 @@ final class PrefControlsController: NSViewController {
         set {
             _selectedKey = (selectedKey != newValue) ? newValue : nil
             
+            if selectedKey == nil { remainingKeys.removeAll() }
             CATransaction.begin()
             controlsSetupView.selectedKey = selectedKey
             controllerView?.setSelectedKey(selectedKey, animated: true)
@@ -139,6 +153,15 @@ final class PrefControlsController: NSViewController {
         pad.autoresizingMask = []
         view.setFrameSize(viewSize)
         pad.frame = NSRect(x: 0, y: 0, width: 500, height: 500)
+        setAllButton.translatesAutoresizingMaskIntoConstraints = false
+        setAllButton.primary = true
+        setAllButton.toolTip = "Assign gameplay buttons in order. Stop Mapping keeps completed assignments."
+        view.addSubview(setAllButton)
+        NSLayoutConstraint.activate([
+            setAllButton.centerXAnchor.constraint(equalTo: pad.centerXAnchor),
+            setAllButton.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -24),
+            setAllButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 160)
+        ])
         let pane = NXDesignBackground(color: NXDesign.sidebar)
         pane.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(pane)
@@ -560,6 +583,7 @@ final class PrefControlsController: NSViewController {
         let preferenceView = controlsSetupView!
         preferenceView.bindingsProvider = currentPlayerBindings
         preferenceView.setup(withControlList: systemController.controlPageList as! [AnyHashable])
+        setAllButton.isEnabled = !preferenceView.gameplayKeys.isEmpty
         preferenceView.autoresizingMask = [.maxXMargin, .maxYMargin]
         
         let rect = NSRect(x: .zero, y: .zero, width: controlsSetupView.bounds.size.width, height: preferenceView.frame.size.height)
@@ -585,11 +609,13 @@ final class PrefControlsController: NSViewController {
     }
     
     @IBAction func changePlayer(_ sender: NSPopUpButton) {
+        if !remainingKeys.isEmpty { selectedKey = nil }
         let player = sender.selectedTag()
         selectedPlayer = UInt(player)
     }
     
     @IBAction func changeInputDevice(_ sender: Any?) {
+        if !remainingKeys.isEmpty { selectedKey = nil }
         guard let representedObject = inputPopupButton.selectedItem?.representedObject
         else {
             inputPopupButton.selectItem(at: 0)
@@ -620,6 +646,7 @@ final class PrefControlsController: NSViewController {
     }
     
     @IBAction func changeInputControl(_ sender: NSView) {
+        remainingKeys.removeAll()
         if let sender = sender as? ControllerImageView, sender == controllerView {
             selectedKey = sender.selectedKey
         }
@@ -669,6 +696,14 @@ final class PrefControlsController: NSViewController {
         
         let assignedKey = currentPlayerBindings?.assign(event, toKeyWithName: selectedKey)
         
+        if !remainingKeys.isEmpty {
+            guard let assignedKey else { return }
+            let group = (assignedKey as? OEKeyBindingGroupDescription)?.keyNames ?? []
+            remainingKeys.removeAll { $0 == selectedKey || group.contains($0) }
+            self.selectedKey = remainingKeys.first
+            return
+        }
+
         // automatically selecting the next button confuses VoiceOver
         if NSWorkspace.shared.isVoiceOverEnabled {
             changeInputControl(controlsSetupView)
@@ -813,6 +848,7 @@ final class PrefControlsController: NSViewController {
         guard let selectedKey = selectedKey else { return }
         
         if event.keyCode == kVK_Escape {
+            if !remainingKeys.isEmpty { self.selectedKey = nil; return }
             currentPlayerBindings?.removeEventForKey(withName: selectedKey)
         }
     }

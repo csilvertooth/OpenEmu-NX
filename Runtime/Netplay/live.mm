@@ -446,6 +446,17 @@ public:
   {std::lock_guard<std::mutex> lock(mutex);if(latest)++replaced;latest=std::move(job);}wake.notify_one();
  }
 };
+// Ordered, reliable messages. Keep at most 512 KiB outstanding, below the
+// host send buffer. Each request retains the original offset wire format.
+struct ROMRequests {
+ size_t next=0;
+ template<class Send> void fill(size_t received,size_t total,Send send){
+  while(next<total && next<received+32*SaveTransfer::chunkSize()){
+   Bytes request;append(request,next,4);send(request);
+   next+=SaveTransfer::chunkSize();
+  }
+ }
+};
 #include "direct_exchange.inc"
 int runSession(){@autoreleasepool{
  directGuesses=nx_direct::GuessLimiter{};
@@ -655,7 +666,19 @@ int runSession(){@autoreleasepool{
         if(peer.authenticated || peer.transferringROM || ![h[@"session"] isEqual:ns(sessionID)] || ![h[@"compatibility"] isEqual:compat] || !allowedPlayer(key) || (!standalone() && romDownloads.count(key)))throw std::runtime_error("ROM transfer not authorized");
         if(rom.empty() || rom.size()>SaveJournal::MaxBytes)throw std::runtime_error("ROM transfer size exceeded");
         romDownloads.insert(key);peer.key=key;peer.transferringROM=true;
-        mustSend(c,21,json(@{@"key":ns(hostKey),@"session":ns(sessionID),@"sha256":compat[@"rom_sha256"],@"bytes":@(rom.size())}));
+        // This GNS version uses fixed pacing. Change only the authorized
+        // file peer, keeping a more conservative pace outside the LAN.
+        SteamNetConnectionInfo_t route{};
+        bool fast=net->GetConnectionInfo(c,&route) && ((route.m_nFlags&k_nSteamNetworkConnectionInfoFlags_Fast) || route.m_addrRemote.IsLocalHost());
+        const int rate=(fast?32:4)*1024*1024;
+        SteamNetworkingUtils()->SetConnectionConfigValueInt32(c,k_ESteamNetworkingConfig_SendRateMax,rate);
+        SteamNetworkingUtils()->SetConnectionConfigValueInt32(c,k_ESteamNetworkingConfig_SendRateMin,rate);
+        NSMutableDictionary *offer=[@{@"key":ns(hostKey),@"session":ns(sessionID),@"sha256":compat[@"rom_sha256"],@"bytes":@(rom.size())} mutableCopy];
+        NSString *art=config[@"game_artwork"],*summary=config[@"game_summary"];
+        if([art isKindOfClass:NSString.class] && art.length<=32768)offer[@"artwork"]=art;
+        if([summary isKindOfClass:NSString.class] && [summary lengthOfBytesUsingEncoding:NSUTF8StringEncoding]<=8192)offer[@"summary"]=summary;
+        if(json(offer).size()>60000)[offer removeObjectForKey:@"summary"];
+        mustSend(c,21,json(offer));
        }else{
         if(!peer.transferringROM || !allowedPlayer(peer.key))throw std::runtime_error("Player no longer admitted");
         Reader request{payload};size_t offset=request.get(4);request.end();
@@ -822,7 +845,7 @@ static void romProgress(NSString *phase,size_t received,size_t total){
  NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"phase":phase,@"received":@(received),@"total":@(total)} options:0 error:nil];
  [data writeToFile:config[@"rom_transfer_progress"] options:NSDataWritingAtomic error:nil];
 }
-[[maybe_unused]] static int receiveROM(){@autoreleasepool{
+[[maybe_unused]] static int receiveROM(NSDictionary * __strong *metadata=nullptr){@autoreleasepool{
  std::unique_ptr<SignalWorker> signalsWorker;std::unique_ptr<LobbyWorker> lobby;
  try {
   validateLobbyOrigin();
@@ -870,7 +893,7 @@ static void romProgress(NSString *phase,size_t received,size_t total){
   transferEndReason=0;
   server=net->ConnectP2PCustomSignaling(new LobbySignaler(mailbox,str(admission[@"host_identity"])),&remote,0,1,&timeout);if(!server)throw std::runtime_error("Cannot connect to host for ROM transfer");peers[server]={};
   romProgress(@"Connecting to the host…");
-  size_t transferTotal=0;bool requested=false,offered=false;SaveTransfer transfer;
+  ROMRequests requests;size_t transferTotal=0;bool requested=false,offered=false;SaveTransfer transfer;
   while(!transfer.complete()){@autoreleasepool{
    if(closeRequested() || Clock::now()>deadline)throw std::runtime_error("ROM transfer cancelled or timed out");
    admission=lobby->read();if(![admission[@"session"] isKindOfClass:NSDictionary.class] || ![admission[@"session"][@"id"] isEqual:ns(sessionID)])throw std::runtime_error("Host ended the session");
@@ -891,10 +914,12 @@ static void romProgress(NSString *phase,size_t received,size_t total){
     if(type==24){id reason=object(payload)[@"error"];throw std::runtime_error([reason isKindOfClass:NSString.class] && [reason length]<=512?str(reason):"Host refused ROM transfer");}
     if(type==21 && !offered){NSDictionary *offer=object(payload);if(![offer[@"bytes"] isKindOfClass:NSNumber.class])throw std::runtime_error("Invalid ROM byte count");auto count=[offer[@"bytes"] unsignedLongLongValue];
      if(![offer[@"key"] isEqual:admission[@"host_key"]] || ![offer[@"session"] isEqual:ns(sessionID)] || ![offer[@"sha256"] isEqual:config[@"expected_rom_sha256"]] || !count || count>SaveJournal::MaxBytes)throw std::runtime_error("Invalid ROM offer or SHA-256 mismatch");
+     if(metadata)*metadata=@{@"summary":offer[@"summary"]?:@"",@"artwork":offer[@"artwork"]?:@""};
      transferTotal=size_t(count);transfer.begin(transferTotal,expected);offered=true;romProgress(@"Downloading ROM…",0,transferTotal);
     }else if(type==23 && offered){Reader reader{payload};size_t offset=reader.get(4);if(offset!=transfer.received())throw std::runtime_error("Unexpected ROM chunk offset");transfer.put(offset,Bytes(payload.begin()+4,payload.end()));romProgress(@"Downloading ROM…",transfer.received(),transferTotal);}
     else throw std::runtime_error("Unexpected ROM transfer message");
-    if(!transfer.complete()){Bytes request;append(request,transfer.received(),4);mustSend(server,22,request);}
+    requests.fill(transfer.received(),transferTotal,[&](const Bytes &request){mustSend(server,22,request);});
+    continue;
    }
    std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }}
@@ -917,7 +942,7 @@ int main(){@autoreleasepool{
  try{
   struct sigaction termination{};termination.sa_handler=requestTermination;sigemptyset(&termination.sa_mask);
   if(sigaction(SIGTERM,&termination,nullptr) || sigaction(SIGINT,&termination,nullptr))throw std::runtime_error("Cannot install clean shutdown handlers");
-  std::string line;std::getline(std::cin,line);if(line.size()>16384)throw std::runtime_error("Invalid launch configuration");config=object(Bytes(line.begin(),line.end()));
+  std::string line;std::getline(std::cin,line);if(line.size()>131072)throw std::runtime_error("Invalid launch configuration");config=object(Bytes(line.begin(),line.end()));
   if([config[@"direct_probe"] boolValue]){
    NSURL *destination=config[@"receive_rom"]?[NSURL fileURLWithPath:config[@"receive_rom"]]:nil;
    auto value=directExchange(config,destination,^(uint64_t received,uint64_t total){

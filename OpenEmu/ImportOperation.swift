@@ -55,6 +55,30 @@ typealias ImportItemCompletionBlock = (NSManagedObjectID?) -> Void
 
 final class ImportOperation: Operation, NSCopying, @unchecked Sendable {
     
+    enum Phase: Int, CaseIterable {
+        case reading, hashing, identifying, copying, adding
+
+        var title: String {
+            switch self {
+            case .reading: return "Reading files"
+            case .hashing: return "Checking file"
+            case .identifying: return "Identifying game"
+            case .copying: return "Copying to library"
+            case .adding: return "Adding to library"
+            }
+        }
+    }
+
+    // The serial import queue reports milestones without blocking on UI layout.
+    private(set) var phase = Phase.reading
+    private func report(_ phase: Phase) {
+        DispatchQueue.main.async { [self] in
+            guard !isCancelled, let importer, importer.status != .stopped else { return }
+            self.phase = phase
+            importer.delegate?.romImporter?(importer, changedProcessingPhaseOfItem: self)
+        }
+    }
+
     enum ExitStatus {
         case none, errorResolvable, errorFatal, success
     }
@@ -482,6 +506,7 @@ final class ImportOperation: Operation, NSCopying, @unchecked Sendable {
             importer.context?.performAndWait {
                 if shouldExit { return }
                 
+                report(.reading)
                 performImportStepCheckDirectory()
                 if shouldExit { return }
                 
@@ -491,12 +516,14 @@ final class ImportOperation: Operation, NSCopying, @unchecked Sendable {
                 performImportStepCheckArchiveFile()
                 if shouldExit { return }
                 
+                report(.hashing)
                 performImportStepHash()
                 if shouldExit { return }
                 
                 performImportStepCheckHash()
                 if shouldExit { return }
                 
+                report(.identifying)
                 performImportStepParseFile()
                 if shouldExit { return }
                 
@@ -511,6 +538,7 @@ final class ImportOperation: Operation, NSCopying, @unchecked Sendable {
                 performImportStepOrganize()
                 if shouldExit { return }
                 
+                report(.adding)
                 performImportStepCreateCoreDataObjects()
             }
         }
@@ -561,6 +589,22 @@ final class ImportOperation: Operation, NSCopying, @unchecked Sendable {
     
     // MARK: - Importing
     
+    // The CUE importer handles its own tracks. Queueing them again lets the
+    // archive detector mistake raw sectors for a compressed standalone game.
+    static func importCandidates(in urls: [URL]) -> [URL] {
+        guard urls.contains(where: { $0.pathExtension.lowercased() == "bin" }) else { return urls }
+        var tracks = Set<String>()
+        for url in urls where url.pathExtension.lowercased() == "cue" {
+            guard !url.lastPathComponent.hasPrefix("."),
+                  let sheet = try? OECUESheet(fileURL: url) else { continue }
+            for track in sheet.referencedBinaryFileURLs where track.pathExtension.lowercased() == "bin" {
+                tracks.insert(track.standardizedFileURL.path)
+            }
+        }
+        guard !tracks.isEmpty else { return urls }
+        return urls.filter { !tracks.contains($0.standardizedFileURL.path) }
+    }
+
     private func performImportStepCheckDirectory() {
         // Check if file at URL is a directory
         // if so, add new items for each item in the directory
@@ -570,8 +614,12 @@ final class ImportOperation: Operation, NSCopying, @unchecked Sendable {
             
             let directoryEnumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: propertyKeys, options: options)
             
-            while isCancelled == false,
-                  let subURL = directoryEnumerator?.nextObject() as? URL {
+            var children = [URL]()
+            while !isCancelled, let child = directoryEnumerator?.nextObject() as? URL {
+                children.append(child)
+            }
+            for subURL in Self.importCandidates(in: isCancelled ? [] : children) {
+                if isCancelled { break }
                 let importer = importer!
                 if let subItem = ImportOperation(url: subURL, in: importer) {
                     subItem.completionHandler = completionHandler
@@ -1027,6 +1075,7 @@ final class ImportOperation: Operation, NSCopying, @unchecked Sendable {
             
             var copiedFile: OEFile
             do {
+                report(.copying)
                 copiedFile = try file!.copyingFile(to: romURL)
             } catch {
                 DLog("Could not copy rom to library")

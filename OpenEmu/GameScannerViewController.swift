@@ -46,8 +46,11 @@ final class GameScannerViewController: NSViewController {
     
     private var itemsRequiringAttention = [ImportOperation]()
     private var itemsFailedImport = [ImportOperation]()
-    private var isScanningDirectory = false
-    private var isGameScannerVisible = true // The game scanner view is already visible in SidebarController.xib.
+    private var currentItem: ImportOperation?
+    private var isGameScannerVisible = false
+    private var scrollBottom: NSLayoutConstraint?
+    private let scannerHeight: CGFloat = 75
+    private var pendingHide: DispatchWorkItem?
 
     // Non-nil while a Pugsy cheat archive is being decompressed; overrides the normal banner.
     private var cheatFileImportProgress: (current: Int, total: Int)?
@@ -94,7 +97,7 @@ final class GameScannerViewController: NSViewController {
         statusLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         fixButton.font = .monospacedDigitSystemFont(ofSize: 11, weight: .bold)
         
-        layOutSidebarViews(withVisibleGameScanner: false, animated: false)
+        setScannerVisible(false)
         
         itemsRequiringAttention = []
         
@@ -148,36 +151,32 @@ final class GameScannerViewController: NSViewController {
         actionPopUpButton.menu = menu
     }
     
-    private func layOutSidebarViews(withVisibleGameScanner visibleGameScanner: Bool, animated: Bool) {
-        
-        var gameScannerFrame = scannerView.frame
-        gameScannerFrame.origin.y = visibleGameScanner ? 0 : -gameScannerFrame.height
-        
-        var sourceListFrame = sourceListScrollView.frame
-        sourceListFrame.origin.y = gameScannerFrame.maxY
-        sourceListFrame.size.height = sourceListScrollView.superview!.frame.height - sourceListFrame.minY
-        
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if animated && !reduceMotion {
-            
-            NSAnimationContext.beginGrouping()
-            
-            // Set frames through animator proxies to implicitly animate changes.
-            scannerView.animator().frame = gameScannerFrame
-            sourceListScrollView.animator().frame = sourceListFrame
-            
-            NSAnimationContext.endGrouping()
-            
-        } else {
-            
-            // Set frames directly without implicit animations.
-            scannerView.frame = gameScannerFrame
-            sourceListScrollView.frame = sourceListFrame
-        }
-        
-        isGameScannerVisible = visibleGameScanner
+    func installScanner(in root: NSView, above settings: NSView) {
+        let scanner = scannerView!
+        scanner.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(scanner)
+        let bottom = sourceListScrollView.bottomAnchor.constraint(equalTo: settings.topAnchor)
+        scrollBottom = bottom
+        NSLayoutConstraint.activate([
+            scanner.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 9),
+            scanner.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -9),
+            scanner.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -12),
+            scanner.heightAnchor.constraint(equalToConstant: scannerHeight),
+            bottom
+        ])
+        headlineLabel.textColor = NXDesign.foreground
+        statusLabel.textColor = NXDesign.secondary
+        progressIndicator.isDisplayedWhenStopped = true
+        progressIndicator.setAccessibilityLabel("Library import progress")
+        setScannerVisible(isGameScannerVisible)
     }
-    
+
+    private func setScannerVisible(_ visible: Bool) {
+        isGameScannerVisible = visible
+        scannerView.isHidden = !visible
+        scrollBottom?.constant = visible ? -12 - scannerHeight : -12
+    }
+
     @objc private func updateProgress() {
         
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(updateProgress), object: nil)
@@ -186,6 +185,8 @@ final class GameScannerViewController: NSViewController {
         defer { CATransaction.commit() }
         
         headlineLabel.stringValue = NSLocalizedString("Game Scanner", comment: "")
+        headlineLabel.toolTip = nil
+        statusLabel.isHidden = false
         
         // A Pugsy cheat archive is being decompressed — take over the banner with its own progress.
         if let cheatProgress = cheatFileImportProgress {
@@ -211,7 +212,7 @@ final class GameScannerViewController: NSViewController {
         }
         
         let helper = OpenVGDB.shared
-        if helper.isUpdating {
+        if helper.isUpdating && importer.status == .stopped {
             
             progressIndicator.minValue = 0
             progressIndicator.doubleValue = helper.downloadProgress
@@ -225,39 +226,39 @@ final class GameScannerViewController: NSViewController {
             
         } else {
             
-            let maxItems = importer.totalNumberOfItems
-            
+            let total = max(1, importer.totalNumberOfItems)
+            let completed = min(importer.numberOfProcessedItems, total)
             progressIndicator.minValue = 0
-            progressIndicator.doubleValue = Double(importer.numberOfProcessedItems)
-            progressIndicator.maxValue = Double(maxItems)
-            
+            progressIndicator.maxValue = Double(total)
             togglePauseButton.isHidden = false
-            
             var status: String
-            
+
             switch importer.status {
-                
             case .running:
-                
-                progressIndicator.isIndeterminate = false
-                progressIndicator.startAnimation(self)
-                
-                let count = min(importer.numberOfProcessedItems + 1, maxItems)
-                
-                if isScanningDirectory {
-                    status = NSLocalizedString("Scanning Directory", comment: "")
+                let count = min(completed + 1, total)
+                let phase = currentItem?.phase ?? .reading
+                let file = currentItem?.sourceURL.lastPathComponent
+                headlineLabel.stringValue = file.map { "Importing \($0)" } ?? "Importing games…"
+                headlineLabel.toolTip = file
+                status = total > 1 ? "\(phase.title) · \(count) of \(total)" : phase.title
+                // An archive or directory can take time just to enumerate.
+                if phase == .reading && completed == 0 {
+                    progressIndicator.isIndeterminate = true
+                    progressIndicator.startAnimation(self)
                 } else {
-                    status = String(format: NSLocalizedString("Game %ld of %ld", comment: ""), count, maxItems)
+                    progressIndicator.stopAnimation(self)
+                    progressIndicator.isIndeterminate = false
+                    let step = Double(phase.rawValue) / Double(ImportOperation.Phase.allCases.count)
+                    progressIndicator.doubleValue = min(Double(total), Double(completed) + step)
                 }
-                
                 togglePauseButton.isEnabled = true
                 togglePauseButton.icon = .pause
                 
             case .stopped:
                 
                 progressIndicator.stopAnimation(self)
-                progressIndicator.isIndeterminate = true
-                
+                progressIndicator.isIndeterminate = false
+                progressIndicator.doubleValue = Double(total)
                 status = NSLocalizedString("Done", comment: "")
                 
                 togglePauseButton.isEnabled = !itemsRequiringAttention.isEmpty
@@ -266,8 +267,7 @@ final class GameScannerViewController: NSViewController {
             case .paused:
                 
                 progressIndicator.stopAnimation(self)
-                progressIndicator.isIndeterminate = true
-                
+                progressIndicator.isIndeterminate = false
                 status = NSLocalizedString("Scanner Paused", comment: "")
                 
                 togglePauseButton.isEnabled = true
@@ -291,6 +291,7 @@ final class GameScannerViewController: NSViewController {
             }
             
             fixButton.isHidden = shouldHideFixButton
+            statusLabel.isHidden = !shouldHideFixButton
             statusLabel.stringValue = status
         }
     }
@@ -300,12 +301,13 @@ final class GameScannerViewController: NSViewController {
     }
     
     func showGameScannerView(animated: Bool = true) {
-        layOutSidebarViews(withVisibleGameScanner: true, animated: animated)
+        pendingHide?.cancel()
+        setScannerVisible(true)
     }
     
     func hideGameScannerView(animated: Bool = true) {
         guard itemsRequiringAttention.isEmpty else { return }
-        layOutSidebarViews(withVisibleGameScanner: false, animated: animated)
+        setScannerVisible(false)
     }
     
     @objc func toggleGameScannerView() {
@@ -453,7 +455,7 @@ extension GameScannerViewController {
         updateProgress()
         
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) {
-            if self.importer.totalNumberOfItems == self.importer.numberOfProcessedItems {
+            if self.importer.status == .stopped && self.cheatFileImportProgress == nil {
                 self.hideGameScannerView(animated: true)
             }
         }
@@ -530,21 +532,21 @@ extension GameScannerViewController: ROMImporterDelegate {
         
         DLog("")
         
-        isScanningDirectory = false
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(1)) {
-            if self.importer.totalNumberOfItems != self.importer.numberOfProcessedItems {
-                self.updateProgress()
-                self.showGameScannerView(animated: true)
-            }
-        }
-    }
-    
-    func romImporterDidCancel(_ importer: ROMImporter) {
-        DLog("")
+        showGameScannerView(animated: false)
         updateProgress()
     }
-    
+
+    func romImporter(_ importer: ROMImporter, changedProcessingPhaseOfItem item: ImportOperation) {
+        currentItem = item
+        updateProgress()
+    }
+
+    func romImporterDidCancel(_ importer: ROMImporter) {
+        currentItem = nil
+        updateProgress()
+        if !OpenVGDB.shared.isUpdating && cheatFileImportProgress == nil { hideGameScannerView() }
+    }
+
     func romImporterDidPause(_ importer: ROMImporter) {
         DLog("")
         updateProgress()
@@ -554,11 +556,19 @@ extension GameScannerViewController: ROMImporterDelegate {
         
         DLog("")
         
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) {
-            if self.importer.totalNumberOfItems == self.importer.numberOfProcessedItems && !OpenVGDB.shared.isUpdating {
-                self.hideGameScannerView(animated: true)
-            }
+        currentItem = nil
+        updateProgress()
+        if !OpenVGDB.shared.isUpdating && cheatFileImportProgress == nil {
+            headlineLabel.stringValue = "Import finished"
+            if !itemsFailedImport.isEmpty { statusLabel.stringValue = "Some files failed to import" }
         }
+        let hide = DispatchWorkItem { [weak self] in
+            guard let self, self.importer.status == .stopped, !OpenVGDB.shared.isUpdating,
+                  self.cheatFileImportProgress == nil else { return }
+            self.hideGameScannerView()
+        }
+        pendingHide = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(1), execute: hide)
 
         // Show items that failed during import operation
         if !itemsFailedImport.isEmpty {
@@ -568,13 +578,11 @@ extension GameScannerViewController: ROMImporterDelegate {
     }
     
     func romImporterChangedItemCount(_ importer: ROMImporter) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) {
-            self.updateProgress()
-        }
+        if importer.status != .stopped { updateProgress() }
     }
-    
-    func romImporter(_ importer: ROMImporter, stoppedProcessingItem item: ImportOperation) {
 
+    func romImporter(_ importer: ROMImporter, stoppedProcessingItem item: ImportOperation) {
+        if currentItem === item { currentItem = nil }
         if let error = item.error {
             
             if (error as NSError).domain == OEImportErrorDomainResolvable && (error as NSError).code == OEImportErrorCode.multipleSystems.rawValue {

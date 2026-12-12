@@ -14,8 +14,8 @@ static NSDictionary *directExchange(NSDictionary *settings,NSURL *destination,vo
  utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth,2);
  SteamNetworkingConfigValue_t options[2];options[0].SetInt32(k_ESteamNetworkingConfig_TimeoutInitial,15000);options[1].SetInt32(k_ESteamNetworkingConfig_TimeoutConnected,15000);
  auto connection=sockets->ConnectByIPAddress(address,2,options);if(!connection)throw std::runtime_error("Could not contact the direct host.");
- auto send=[&](unsigned type,const Bytes &payload){Bytes packet{uint8_t(type)};packet.insert(packet.end(),payload.begin(),payload.end());if(sockets->SendMessageToConnection(connection,packet.data(),uint32_t(packet.size()),k_nSteamNetworkingSend_Reliable,nullptr)!=k_EResultOK)throw std::runtime_error("Could not send the direct request.");};
- bool requested=false,offered=false;NSDictionary *manifest=nil;SaveTransfer transfer;size_t total=0;
+ auto send=[&](unsigned type,const Bytes &payload){Bytes packet{uint8_t(type)};packet.insert(packet.end(),payload.begin(),payload.end());if(sockets->SendMessageToConnection(connection,packet.data(),uint32_t(packet.size()),k_nSteamNetworkingSend_ReliableNoNagle,nullptr)!=k_EResultOK)throw std::runtime_error("Could not send the direct request.");};
+ bool requested=false,offered=false;NSDictionary *manifest=nil;SaveTransfer transfer;ROMRequests requests;size_t total=0;
  auto deadline=Clock::now()+std::chrono::seconds(destination?180:20);
  while(Clock::now()<deadline){@autoreleasepool{
   if(terminationRequested)throw std::runtime_error("Direct transfer cancelled.");
@@ -41,7 +41,10 @@ static NSDictionary *directExchange(NSDictionary *settings,NSURL *destination,vo
    }else if(type==21 && manifest && !offered){
     NSDictionary *offer=object(payload);
     if(![offer[@"key"] isEqual:hostKey] || ![offer[@"session"] isEqual:session] || ![offer[@"sha256"] isEqual:settings[@"expected_rom_sha256"]] || ![offer[@"bytes"] isKindOfClass:NSNumber.class] || [offer[@"bytes"] unsignedLongLongValue]!=total)throw std::runtime_error("Invalid ROM offer or SHA-256 mismatch.");
-    transfer.begin(total,saveDigestFromHex(str(settings[@"expected_rom_sha256"])));offered=true;if(progress)progress(0,total);Bytes request;append(request,0,4);send(22,request);
+    transfer.begin(total,saveDigestFromHex(str(settings[@"expected_rom_sha256"])));offered=true;if(progress)progress(0,total);
+    NSMutableDictionary *details=[manifest mutableCopy];
+    for(NSString *field in @[@"artwork",@"summary"])if([offer[field] isKindOfClass:NSString.class])details[field]=offer[field];
+    manifest=[details copy];
    }else if(type==23 && offered){
     Reader reader{payload};size_t offset=reader.get(4);if(offset!=transfer.received())throw std::runtime_error("Unexpected ROM chunk offset.");transfer.put(offset,Bytes(payload.begin()+4,payload.end()));if(progress)progress(transfer.received(),total);
     if(transfer.complete()){
@@ -49,8 +52,9 @@ static NSDictionary *directExchange(NSDictionary *settings,NSURL *destination,vo
      if(![[NSData dataWithBytes:bytes.data() length:bytes.size()] writeToURL:destination options:NSDataWritingWithoutOverwriting error:&writeError])throw std::runtime_error("Could not save the verified download without overwriting a file.");
      sockets->CloseConnection(connection,0,"ROM received",true);return manifest;
     }
-    Bytes request;append(request,transfer.received(),4);send(22,request);
    }else throw std::runtime_error("Unexpected direct host response.");
+   if(offered)requests.fill(transfer.received(),total,[&](const Bytes &request){send(22,request);});
+   continue;
   }
   std::this_thread::sleep_for(std::chrono::milliseconds(1));
  }}

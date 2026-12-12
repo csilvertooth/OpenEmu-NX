@@ -207,7 +207,7 @@ final class ROMImporter: NSObject {
     func importItems(at urls: [URL], intoCollectionWith collectionID: NSManagedObjectID? = nil, withCompletionHandler handler: ImportItemCompletionBlock? = nil) -> Bool {
         
         var success = false
-        for url in urls {
+        for url in ImportOperation.importCandidates(in: urls) {
             success = importItem(at: url, intoCollectionWith: collectionID, withCompletionHandler: handler) || success
         }
         return success

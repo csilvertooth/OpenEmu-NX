@@ -460,11 +460,11 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
             updateManager()
             return
         }
-        retryCount=0;retryAllowed=true;attemptedServices.removeAll();reloadGames();monitorNetwork();discover()
+        retryCount=0;retryAllowed=true;attemptedServices.removeAll();monitorNetwork();discover()
     }
     private func button(_ name: String, _ action: Selector) -> NSButton {
         #if !TV_MANAGER_TEST
-        if [#selector(toggleConnection), #selector(addTV), #selector(showLibrary), #selector(showSaves),
+        if [#selector(toggleConnection), #selector(checkConnection), #selector(renameDevice), #selector(unpair), #selector(addTV), #selector(showLibrary), #selector(showSaves),
             #selector(showBackups), #selector(backup), #selector(pairSelected)].contains(action) {
             let control = NXDesignButton(title: name, target: self, action: action)
             control.primary = [#selector(addTV), #selector(backup), #selector(pairSelected)].contains(action)
@@ -642,7 +642,6 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         // labels otherwise let AppKit leave the rest of the row unused.
         info.widthAnchor.constraint(equalTo: deviceRow.widthAnchor, constant: -168).isActive = true
         let actions = stack([connectButton, checkButton, NSView(), renameButton, unpairButton])
-        for item in [checkButton, renameButton, unpairButton] { item.controlSize = .large }
         let shortcuts = stack([libraryButton, savesButton, backupsButton])
         shortcuts.distribution = .fillEqually
         for (control, symbol) in [(libraryButton, "books.vertical"), (savesButton, "square.and.arrow.down"),
@@ -674,7 +673,6 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         firstScreen.connected = true
         managerMessage.maximumNumberOfLines = 3
         managerMessage.preferredMaxLayoutWidth = 570
-        managerMessage.heightAnchor.constraint(equalToConstant: 54).isActive = true
         managerMessage.textColor = .secondaryLabelColor
         managerSpinner.style = .spinning
         managerSpinner.controlSize = .small
@@ -683,6 +681,8 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         managerMessage.setContentHuggingPriority(.defaultLow, for: .horizontal)
         managerMessage.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let feedback = stack([managerSpinner, managerMessage])
+        // Reserve room for three lines without stretching the label away from the spinner.
+        feedback.heightAnchor.constraint(equalToConstant: 54).isActive = true
         let root = stack([pairedPanel, firstScreen, firstPairing, feedback], vertical: true)
         root.spacing = 20
         root.translatesAutoresizingMaskIntoConstraints = false
@@ -1054,6 +1054,8 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
 
     private func showPage(_ page: LibraryPage) {
         libraryPage = page
+        inventoryNote.isHidden = coreMode
+        if coreMode { coreRows.removeAll() }
         missingOnly.state = .on
         table.usesSelectionCheckboxes = remoteMode
         let heading = coreMode ? "Cores & BIOS" : remoteMode ? "Library" : "Add Games to Apple TV"
@@ -1083,7 +1085,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
     }
     @objc private func refreshCores(){run{[self] in
         guard let channel else{throw NXDeviceLink.error("Connect to an Apple TV to manage its cores.")}
-        let response=try await channel.request(["action":"cores"]);applyCoreInventory(response["cores"] as? [[String:Any]] ?? []);status.stringValue="Only cores built for tvOS can be enabled. BIOS files are stored separately by core."
+        let response=try await channel.request(["action":"cores"]);applyCoreInventory(response["cores"] as? [[String:Any]] ?? []);status.stringValue="Choose BIOS files for any core. OpenEmu-NX matches each file automatically."
     }}
     @objc private func toggleCore(){
         guard coreMode,coreRows.indices.contains(table.selectedRow) else{return}
@@ -1107,36 +1109,59 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         let availability=core["available"] as? Bool==true ? "":"TV runtime not available yet. BIOS files can be stored for future support. "
         status.stringValue=availability+(files.isEmpty ? "No external BIOS required by this core.":files.map{($0["name"] as? String ?? "")+" · "+(($0["installed"] as? Bool ?? false) ? "Installed":($0["optional"] as? Bool ?? false) ? "Optional · Missing":"Required · Missing")}.joined(separator:"; "))
     }
-    private func sendFirmware(){run{[self] in
-        guard let channel,coreRows.indices.contains(table.selectedRow),let core=coreRows[table.selectedRow]["id"] as? String,let requirements=coreRows[table.selectedRow]["files"] as? [[String:Any]],!requirements.isEmpty,let window = libraryWindow else{throw NXDeviceLink.error("Select a core with BIOS or system-file requirements.")}
-        let panel=NSOpenPanel();panel.allowsMultipleSelection=true;panel.canChooseDirectories=false;panel.prompt="Send System Files"
-    #if !TV_MANAGER_TEST
-        let biosFolder=BIOSFile.biosFolderURL
-        try FileManager.default.createDirectory(at:biosFolder,withIntermediateDirectories:true)
-        panel.directoryURL=biosFolder;panel.title="Send BIOS / System Files"
-    #endif
-        panel.message="Choose files for \(core). Their checksums must match its listed requirements."
-        let response=await withCheckedContinuation{continuation in panel.beginSheetModal(for:window){continuation.resume(returning:$0)}}
-        guard response == .OK else{return}
-        var verified:[(URL,Data,String,String)]=[]
-        for url in panel.urls {
-            let size=(try url.resourceValues(forKeys:[.fileSizeKey])).fileSize ?? 0
-            guard size>0,size<=64*1024*1024 else{throw NXDeviceLink.error("System file is empty or larger than 64 MB.")}
-            let data=try Data(contentsOf:url),md5=Insecure.MD5.hash(data:data).map{String(format:"%02x",$0)}.joined()
-            guard let file=requirements.first(where:{$0["md5"] as? String==md5 && $0["size"] as? Int==data.count}),let name=file["name"] as? String else{throw NXDeviceLink.error("\(url.lastPathComponent) does not match this core’s known system-file checksums.")}
-            verified.append((url,data,md5,name))
+    private func sendFirmware(){
+        guard coreMode, !busy, let channel, let window = libraryWindow else { return }
+        let targets = NXTVFirmwareTarget.catalog(coreRows)
+        let selectedCore = coreRows.indices.contains(table.selectedRow) ? coreRows[table.selectedRow]["id"] as? String : nil
+        run { [self] in
+            let panel=NSOpenPanel();panel.allowsMultipleSelection=true;panel.canChooseDirectories=false;panel.prompt="Send System Files"
+        #if !TV_MANAGER_TEST
+            let biosFolder=BIOSFile.biosFolderURL
+            try FileManager.default.createDirectory(at:biosFolder,withIntermediateDirectories:true)
+            panel.directoryURL=biosFolder;panel.title="Send BIOS / System Files"
+        #endif
+            panel.message="Choose one or more BIOS files. Each file is matched to its core by size and checksum. For PlayStation, choose scph5500.bin (Japan), scph5501.bin (US), or scph5502.bin (Europe)."
+            let response=await withCheckedContinuation{continuation in panel.beginSheetModal(for:window){continuation.resume(returning:$0)}}
+            guard response == .OK else{return}
+            guard self.channel === channel else { throw NXDeviceLink.error("Reconnect to the Apple TV and try again.") }
+            var verified = [(NXTVFirmwareTarget, Data)]()
+            var seen = Set<NXTVFirmwareTarget>()
+            for url in panel.urls {
+                let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
+                guard targets.contains(where: { $0.size == size }), size > 0, size <= 64*1024*1024 else {
+                    throw NXDeviceLink.error("\(url.lastPathComponent) has no matching BIOS size. Nothing was sent.")
+                }
+                let data = try Data(contentsOf:url)
+                guard let target = NXTVFirmwareTarget.match(data, in: targets, selectedCore: selectedCore) else {
+                    throw NXDeviceLink.error("\(url.lastPathComponent) has no unique BIOS checksum match. Nothing was sent.")
+                }
+                if seen.insert(target).inserted { verified.append((target,data)) }
+            }
+            for (index, item) in verified.enumerated() {
+                let (target,data) = item
+                let core = target.core, name = target.name, md5 = target.md5
+                let label = "Sending \(index + 1) of \(verified.count) · \(core) · \(name)"
+                progress.doubleValue=0;status.stringValue=label
+                _=try await channel.request(["action":"firmwareBegin","core":core,"name":name,"size":data.count,"md5":md5,"sha256":NXDeviceLink.hash(data)])
+                do {
+                    var offset=0
+                    while offset<data.count{let end=min(offset+NXDeviceLink.chunk,data.count);_=try await channel.request(["action":"firmwareChunk","offset":offset,"data":data.subdata(in:offset..<end).base64EncodedString()]);offset=end;progress.doubleValue=Double(offset)/Double(data.count);status.stringValue="\(label) · \(Int(progress.doubleValue*100))%"}
+                    _=try await channel.request(["action":"firmwareFinish"])
+                }catch{_=try? await channel.request(["action":"cancel"]);throw error}
+            }
+            let inventory = try await channel.request(["action":"cores"])
+            applyCoreInventory(inventory["cores"] as? [[String:Any]] ?? [])
+            for target in seen {
+                let row = coreRows.first { $0["id"] as? String == target.core }
+                let files = row?["files"] as? [[String:Any]] ?? []
+                guard files.contains(where: { $0["name"] as? String == target.name && $0["installed"] as? Bool == true }) else {
+                    throw NXDeviceLink.error("Apple TV did not confirm installation of \(target.name) for \(target.core).")
+                }
+            }
+            let names = verified.map { $0.0.name }.joined(separator:", ")
+            status.stringValue = "Transferred and verified on Apple TV · " + names
         }
-        for (_,data,md5,name) in verified {
-            progress.doubleValue=0;status.stringValue="Sending \(name)…"
-            _=try await channel.request(["action":"firmwareBegin","core":core,"name":name,"size":data.count,"md5":md5,"sha256":NXDeviceLink.hash(data)])
-            do {
-                var offset=0
-                while offset<data.count{let end=min(offset+NXDeviceLink.chunk,data.count);_=try await channel.request(["action":"firmwareChunk","offset":offset,"data":data.subdata(in:offset..<end).base64EncodedString()]);offset=end;progress.doubleValue=Double(offset)/Double(data.count);status.stringValue="Sending \(name) · \(Int(progress.doubleValue*100))%"}
-                _=try await channel.request(["action":"firmwareFinish"])
-            }catch{_=try? await channel.request(["action":"cancel"]);throw error}
-        }
-        let inventory=try await channel.request(["action":"cores"]);applyCoreInventory(inventory["cores"] as? [[String:Any]] ?? []);status.stringValue="System files transferred and verified. Core availability is unchanged."
-    }}
+    }
     private func orderedServices() -> [String] {
         pairedServices.sorted {
             let order = displayName($0).localizedStandardCompare(displayName($1))
@@ -1200,7 +1225,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         canDeleteGames = false
         deviceID = id
         let cached = UserDefaults.standard.array(forKey: "NXTVInventory-" + id) as? [[String: Any]]
-        remoteGames = cached ?? []
+        remoteGames = (cached ?? []).map(NXTVConsole.normalized)
         inventoryNote.stringValue = cached == nil ? "Connect to refresh this TV’s games." : "Saved inventory · connect and refresh for the latest games."
         activeLibrarySummary = cached.map { $0.count == 1 ? "1 game · last known library" : "\($0.count) games · last known library" } ?? "No saved inventory"
         updateBackupSummary()
@@ -1263,7 +1288,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
     #if TV_MANAGER_TEST
         consoleNames = Array(Set(remoteGames.compactMap { $0["system"] as? String })).sorted()
     #else
-        consoleNames=Array(Set(remoteMode ? remoteGames.compactMap{$0["system"] as? String} : games.compactMap{$0.game?.system?.name})).sorted()
+        consoleNames=Array(Set(remoteMode ? remoteGames.compactMap{$0["system"] as? String} : games.compactMap{consoleName($0)})).sorted()
     #endif
         consoles.removeAllItems();consoles.addItem(withTitle:"All Consoles");consoles.addItems(withTitles:consoleNames)
         if let previous,consoles.itemTitles.contains(previous){consoles.selectItem(withTitle:previous)}
@@ -1331,7 +1356,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
             artworkUpdates = artworkUpdates || (reply["artwork_updates"] as? Bool == true)
             guard let page=reply["games"] as? [[String:Any]],entries.count+page.count<=10000 else{throw NXDeviceLink.error("Invalid TV library response.")}
             guard self.channel === channel else { throw CancellationError() }
-            entries.append(contentsOf:page)
+            entries.append(contentsOf:page.map(NXTVConsole.normalized))
             if !afterCopy { showActivity("Reading the Apple TV library · \(entries.count) games loaded…") }
             guard let next=reply["next"] as? Int else{break}
             guard next>offset,next==entries.count else{throw NXDeviceLink.error("Invalid TV library page.")};offset=next
@@ -1354,7 +1379,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         let names = Set(entries.map { [$0["name"] as? String, $0["system"] as? String] })
         var byID = [String: [String: Any]]()
         for entry in entries { if let id = entry["id"] as? String { byID[id] = entry } }
-        let matches = games.filter { names.contains([$0.game?.displayName, $0.game?.system?.name]) }
+        let matches = games.filter { names.contains([$0.game?.displayName, consoleName($0)]) }
         for (index, rom) in matches.enumerated() {
             if index % 8 == 0 || index + 1 == matches.count {
                 showActivity("Checking artwork · \(index + 1) of \(matches.count) games", fraction: Double(index) / Double(matches.count))
@@ -1362,6 +1387,9 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
             }
             guard self.channel === channel else { throw CancellationError() }
             if let sha=try? await identify(rom),artworkUpdates,let remote=byID[sha],let game=rom.game {
+                if remote["needs_summary"] as? String == "yes", let summary=game.gameDescription, !summary.isEmpty {
+                    _=try await channel.request(["action":"fillSummary","id":sha,"summary":String(summary.prefix(8000))])
+                }
                 let art=artwork(for:game)
                 if !art.isEmpty,remote["artwork_sha256"] as? String != NXDeviceLink.hash(art) {
                     showActivity("Updating artwork · \(index + 1) of \(matches.count) · \(game.displayName)", fraction: Double(index) / Double(matches.count))
@@ -1489,7 +1517,6 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         addGamesButton.isHidden = true
         selectionCount.stringValue = remoteMode ? "\(selectedCount) selected" : ""
         sendButton.isHidden = !coreMode
-        sendButton.isEnabled = connected && !(core?["files"] as? [[String:Any]] ?? []).isEmpty
         sendButton.title = "Send BIOS / System Files…"
     #else
         artworkButton.isEnabled = connected && selectedCount > 0
@@ -1498,9 +1525,8 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         if remoteMode {
             selectionCount.stringValue = "\(selectedCount) selected"
         } else if coreMode {
-            selectionCount.stringValue=core?["name"] as? String ?? "Select a core to manage it"
+            selectionCount.stringValue=core?["name"] as? String ?? "Select a core to see its BIOS requirements"
             sendButton.title="Send BIOS / System Files…"
-            sendButton.isEnabled=connected && !(core?["files"] as? [[String:Any]] ?? []).isEmpty
         }else{
             selectionCount.stringValue="\(checked.count) \(checked.count==1 ? "game":"games") selected"
             let checking = selectionCheck != nil
@@ -1508,6 +1534,9 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
             sendButton.isEnabled = connected && !checked.isEmpty && !checking
         }
     #endif
+        if coreMode {
+            sendButton.isEnabled = connected && !NXTVFirmwareTarget.catalog(coreRows).isEmpty
+        }
         if inventoryCheck != nil && libraryPage == .addGames {
             noResults.stringValue = "Checking the Apple TV library…"
             selectAllButton.isEnabled = false
@@ -1529,7 +1558,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         let console=consoles.indexOfSelectedItem>0 ? consoles.titleOfSelectedItem:nil
     #if !TV_MANAGER_TEST
         if libraryPage == .addGames {
-            let matches = games.filter { (console == nil || $0.game?.system?.name == console) &&
+            let matches = games.filter { (console == nil || consoleName($0) == console) &&
                 (search.stringValue.isEmpty || ($0.game?.displayName ?? "").localizedCaseInsensitiveContains(search.stringValue)) }
             filtered = matches
             if missingOnly.state == .on, !remoteIDs.isEmpty {
@@ -1590,7 +1619,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         return nil
     #else
         guard filtered.indices.contains(row) else{return nil};let rom=filtered[row]
-        switch column{case "send":return NSNumber(value:checked.contains(rom.objectID));case "game":return rom.game?.displayName;case "console":return rom.game?.system?.name;default:if installed(rom){return "On Apple TV"};return tvSupported(rom.game?.system?.systemIdentifier) ? (rom.game?.system?.systemIdentifier == "openemu.system.snes" ? "Supported":"Experimental local"):"Not yet available"}
+        switch column{case "send":return NSNumber(value:checked.contains(rom.objectID));case "game":return rom.game?.displayName;case "console":return consoleName(rom);default:if installed(rom){return "On Apple TV"};return tvSupported(rom.game?.system?.systemIdentifier) ? (rom.game?.system?.systemIdentifier == "openemu.system.snes" ? "Supported":"Experimental local"):"Not yet available"}
     #endif
     }
     func tableView(_ tableView:NSTableView,willDisplayCell cell:Any,for tableColumn:NSTableColumn?,row:Int){
@@ -1628,6 +1657,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         cancelCopyButton.isEnabled = false
         status.stringValue = "Cancelling copy…"
         copyTask.cancel()
+        channel?.cancelPendingCopy()
     }
 
     private func run(gameCopy: Bool = false, initialActivity: String? = nil, _ work:@escaping() async throws->Void){
@@ -1751,7 +1781,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
                 code.stringValue="";rebuildConnections();startHeartbeat(c,service:service);showActivity("Connected · Checking Apple TV status…")
                 if let health=try? await c.request(["action":"ping"]){tvHealth=health["network_status"] as? String ?? "Authenticated and responding";networkStatus.stringValue="Mac network available · Apple TV: \(tvHealth)";refreshDiagnostics()}
                 // A backup refused during gameplay must not tear down a valid pairing.
-                do{try await loadInventory();try await backupSaves();status.stringValue="Connected. Library refreshed. "+status.stringValue+artworkRefreshSummary}
+                do{try await backupSaves();status.stringValue="Connected. "+status.stringValue}
                 catch{if channel === c{lastConnectionError="Connected. "+error.localizedDescription;status.stringValue=lastConnectionError}}
                 return
             }catch{c.close();lastError=error;guard generation==operationGeneration else{return};if pairingSession.blocked { break }}
@@ -1885,10 +1915,10 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
             saveScope.action = #selector(changeSaveSource)
             saveScope.controlSize = .large
             saveScope.setAccessibilityLabel("Copy saves from")
-            let note=NSTextField(wrappingLabelWithString:"Transfers create separate save points. Your existing saves stay in place. SNES single-player checkpoints are supported first; multiplayer sessions use their own format and remain in Back Up Saves.")
+            let note=NSTextField(wrappingLabelWithString:"Transfers create separate save states. Your existing saves stay in place. Only single-player SNES save states can be transferred. Use Back Up Saves for multiplayer sessions.")
             #if TV_MANAGER_TEST
             saveScope.setEnabled(false, forSegment: 1)
-            note.stringValue = "This test app can browse and back up TV saves. Importing save points requires the full Mac library."
+            note.stringValue = "This test app can browse and back up TV saves. Importing save states requires the full Mac library."
             #endif
             root.addArrangedSubview(saveScope);root.addArrangedSubview(note)
             for (id,name,width) in [("name","Game",270.0),("kind","Save",210.0),("source","Device",130.0),("created","Saved",200.0)] {
@@ -1920,7 +1950,17 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         if let channel {
             let reply=try await channel.request(["action":"saveList"])
             guard let remote=reply["files"] as? [[String:Any]],remote.count<=500 else{throw NXDeviceLink.error("Invalid save list.")}
-            entries=remote.map{var row=$0;row["source"]="Apple TV";return row}
+            entries=remote.map { item in
+                var row=item
+                row["source"]="Apple TV"
+                // Normalize labels from earlier TV builds without changing save identities.
+                switch item["kind"] as? String {
+                case "Save point": row["kind"]="Save State"
+                case "Resume checkpoint": row["kind"]="Resume State"
+                default: break
+                }
+                return row
+            }
         }
     #if !TV_MANAGER_TEST
         for rom in games where rom.game?.system?.systemIdentifier=="openemu.system.snes" {
@@ -1929,7 +1969,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
             saveROMs[prepared.sha256]=rom
             for state in rom.saveStates where state.coreIdentifier=="org.openemu.SNES9x" && state.filesAvailable {
                 let key=UUID().uuidString;saveObjects[key]=state
-                var row:[String:Any]=["id":key,"game":prepared.sha256,"name":rom.game?.displayName ?? "SNES game","kind":state.name.hasPrefix(OEDBSaveState.specialNamePrefix) ? "Resume / quick save":state.name,"source":"This Mac","created":(state.timestamp ?? Date.distantPast).timeIntervalSince1970]
+                var row:[String:Any]=["id":key,"game":prepared.sha256,"name":rom.game?.displayName ?? "SNES game","kind":state.name.hasPrefix(OEDBSaveState.specialNamePrefix) ? "Resume / Quick Save State":state.name,"source":"This Mac","created":(state.timestamp ?? Date.distantPast).timeIntervalSince1970]
                 // Inspect bytes without rewriting a legacy save or inventing missing bus state.
                 guard let size=try state.dataFileURL.resourceValues(forKeys:[.fileSizeKey]).fileSize,size<=16*1024*1024 else{continue}
                 let data=try Data(contentsOf:state.dataFileURL)
@@ -1967,7 +2007,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         let frames=(item["frames"] as? NSNumber)?.doubleValue ?? 0
         let time=frames>0 ? "Emulated time: \(Int(frames/3600)) min \(Int(frames/60)%60) sec":"Game time was not recorded for this save."
         let date=(item["created"] as? Double).map{Date(timeIntervalSince1970:$0).formatted(date:.long,time:.standard)} ?? "Unknown date"
-        saveDetails.stringValue="\(item["name"] as? String ?? "SNES game")\n\(item["kind"] as? String ?? "Save point") · \(item["source"] as? String ?? "")\n\(date)\n\(time)\nSnes9x 1.63 · Portable SNES state v1\n"+(item["unavailable"] as? String ?? "Transfers as a new save point; existing progress is kept.")
+        saveDetails.stringValue="\(item["name"] as? String ?? "SNES game")\n\(item["kind"] as? String ?? "Save State") · \(item["source"] as? String ?? "")\n\(date)\n\(time)\nSnes9x 1.63 · Portable SNES state v1\n"+(item["unavailable"] as? String ?? "Transfers as a new save state. Existing progress is kept.")
     }
     @objc private func cancelSaveTransfer(){saveCancelled=true}
     #if TV_MANAGER_TEST
@@ -1991,7 +2031,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
                     while offset<data.count {if saveCancelled{throw NXDeviceLink.error("Transfer cancelled. Existing saves are unchanged.")};let end=min(offset+NXDeviceLink.chunk,data.count);_=try await channel.request(["action":"saveChunk","offset":offset,"data":data.subdata(in:offset..<end).base64EncodedString()]);offset=end;progress.doubleValue=Double(offset)/Double(data.count);saveProgress.doubleValue=progress.doubleValue;status.stringValue="Sending save · \(Int(progress.doubleValue*100))%"}
                     _=try await channel.request(["action":"saveFinish"])
                 }catch{_=try? await channel.request(["action":"cancel"]);throw error}
-                status.stringValue="Save point sent. Choose it in the Apple TV game’s save-point list. Existing saves are unchanged."
+                status.stringValue="Save state sent. Open Save States on Apple TV. Existing saves are unchanged."
             } else {
                 guard let size=item["size"] as? Int,size>0,size<=20*1024*1024,let hash=item["sha256"] as? String else{throw NXDeviceLink.error("Invalid save metadata.")}
                 var data=Data()
@@ -2073,6 +2113,10 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
     #if TV_MANAGER_TEST
     @objc private func sendSelectedArtwork() {}
     #else
+    private func consoleName(_ rom:OEDBRom)->String? {
+        guard let system=rom.game?.system else {return nil}
+        return NXTVConsole.name(system.name,id:system.systemIdentifier)
+    }
     private func installed(_ rom:OEDBRom)->Bool {
         guard let record = verifiedGames[rom.objectID], remoteIDs.contains(record.sha) else { return false }
         return record.fingerprint == fingerprint(rom)
@@ -2083,12 +2127,13 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
     }
     private func identify(_ rom:OEDBRom) async throws->String {
         let stamp=fingerprint(rom)
+        guard !stamp.isEmpty else {throw NXDeviceLink.error("The game file is unavailable.")}
         if let cached=verifiedGames[rom.objectID],cached.fingerprint==stamp{return cached.sha}
         guard let source=rom.url else{throw NXDeviceLink.error("The game file is unavailable.")}
         let sha:String
         if ["openemu.system.scd","openemu.system.psx"].contains(rom.game?.system?.systemIdentifier ?? "") {
-            let prepared=try await Task.detached{try NXDiscBundle.prepare(source)}.value
-            sha=prepared.sha256;try? FileManager.default.removeItem(at:prepared.url)
+            let check=Task.detached{try NXDiscBundle.packageHash(source)}
+            sha=try await withTaskCancellationHandler(operation:{try await check.value},onCancel:{check.cancel()})
         }else{sha=try await NetworkROMPreparation.shared.prepare(source:source,index:rom.archiveFileIndex?.intValue,retainedRoot:nil).sha256}
         guard stamp==fingerprint(rom) else{throw NXDeviceLink.error("The game changed while checking it. Try again.")}
         verifiedGames[rom.objectID]=(stamp,sha);return sha
@@ -2144,15 +2189,25 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
     }
     @objc private func sendSelectedArtwork(){
         let requested = selectedTVGames
-        var remaining = requested
-        let selected = games.filter { rom in
-            guard let record = verifiedGames[rom.objectID], remaining.contains(record.sha),
-                  installed(rom), rom.game != nil else { return false }
-            remaining.remove(record.sha)
-            return true
-        }
-        run{[self] in
-            guard let channel, !selected.isEmpty, remaining.isEmpty else { throw NXDeviceLink.error("A selected TV game has no verified match on this Mac. Refresh the TV library and check the local game files.") }
+        run(initialActivity:"Checking selected games…"){[self] in
+            guard let channel,!requested.isEmpty else {throw NXDeviceLink.error("Connect and select games first.")}
+            let targets=remoteGames.filter { requested.contains($0["id"] as? String ?? "") }
+            let systems=Set(targets.compactMap{$0["system"] as? String})
+            let titles=Set(targets.compactMap{$0["name"] as? String})
+            let candidates=games.filter { systems.contains(consoleName($0) ?? "") }
+            var remaining=requested, selected=[OEDBRom]()
+            // Try title matches first, then handle renamed games and cold caches by content.
+            for exact in [true,false] {
+                for (index,rom) in candidates.enumerated() {
+                    if remaining.isEmpty {break}
+                    guard titles.contains(rom.game?.displayName ?? "") == exact else {continue}
+                    if index % 16 == 0 {await Task.yield()}
+                    guard self.channel === channel else {throw CancellationError()}
+                    if let sha=try? await identify(rom),remaining.remove(sha) != nil {selected.append(rom)}
+                }
+            }
+            guard remaining.isEmpty else {throw NXDeviceLink.error("No identical ROM was found on this Mac for every selected game. Check the local files and game revisions.")}
+            guard self.channel === channel else {throw CancellationError()}
             for (index,rom) in selected.enumerated(){
                 guard let game=rom.game else{continue}
                 let sha=try await identify(rom),art=artwork(for:game)
@@ -2219,27 +2274,49 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
                 guard art.count<=4*1024*1024 else{throw NXDeviceLink.error("Artwork exceeds 4 MB.")}
                 guard let system=game.system, self.tvSupported(system.systemIdentifier) else{throw NXDeviceLink.error("This TV core is not available yet.")}
                 let metadata:[String:Any] = ["id":sha,"name":game.displayName,"system":system.name,"systemIdentifier":system.systemIdentifier,"summary":String((game.gameDescription ?? "").prefix(8000)),"players":2,"rom":sha+"."+(["openemu.system.snes":"sfc","openemu.system.nes":"nes","openemu.system.fds":"fds","openemu.system.psx":"nxdisc","openemu.system.lynx":"lnx","openemu.system.scd":"nxdisc","openemu.system.sg":"md","openemu.system.sms":"sms","openemu.system.gg":"gg","openemu.system.sg1000":"sg","openemu.system.gb":"gb","openemu.system.gba":"gba"][system.systemIdentifier] ?? "rom")]
-                _=try await channel.request(["action":"begin","game":metadata,"rom_size":size,"art_size":art.count])
+                try Task.checkCancellation()
+                let capabilities=try await channel.request(["action":"begin","game":metadata,"rom_size":size,"art_size":art.count])
                 do{
                     status.stringValue = "Sending \(current)"
                     let input = try FileHandle(forReadingFrom: payload)
                     defer { try? input.close() }
                     var lastUpdate = 0.0
-                    try await channel.uploadGame(rom: input, size: size, artwork: art) { acknowledged in
+                    try await channel.uploadGame(rom: input, size: size, artwork: art, binary: capabilities["binary_chunks"] as? Bool == true) { acknowledged in
                         let now = ProcessInfo.processInfo.systemUptime
                         if now - lastUpdate >= 0.25 && !Task.isCancelled {
                             let rate = Double(sentBytes + acknowledged) / max(0.001, now - started) / 1_000_000
-                            status.stringValue = "Sending \(current) · \(String(format: "%.1f", rate)) MB/s average"
+                            let fraction=Double(acknowledged)/Double(size+art.count)
+                            progress.doubleValue=(Double(index)+0.9*fraction)/Double(total)
+                            status.stringValue = "Sending \(current) · \(Int(fraction*100))% · \(String(format: "%.1f", rate)) MB/s average"
                             lastUpdate = now
                         }
                     }
                     sentBytes += size + art.count
                     status.stringValue = "Verifying \(current)"
-                    let received=try await channel.request(["action":"finish"])
+                    let received=try await channel.request(["action":"finish","report_progress":true],verification:{ [weak self] percent in
+                        self?.progress.doubleValue=(Double(index)+0.9+0.001*Double(percent))/Double(total)
+                        self?.status.stringValue="Verifying \(current) · \(percent)%"
+                    })
                     guard received["artwork_sha256"] as? String==NXDeviceLink.hash(art) else{throw NXDeviceLink.error("The ROM arrived, but its cover was not confirmed. Update the TV app and choose Update Artwork.")}
                     installedIDs.insert(sha)
                     uploaded += 1
                     markProcessed()
+                    if received["background"] as? Bool == true {
+                        // The TV can suspend immediately after acknowledging this game.
+                        // Don't issue another request or lose the remaining selection.
+                        guard self.channel === channel else{return}
+                        var confirmed=metadata
+                        confirmed["artwork_sha256"]=NXDeviceLink.hash(art)
+                        remoteGames = remoteGames.filter { $0["id"] as? String != sha } + [NXTVConsole.normalized(confirmed)]
+                        UserDefaults.standard.set(remoteGames,forKey:"NXTVInventory-"+deviceID)
+                        forceSend.state = .off
+                        filterGames()
+                        let remaining = total - index - 1
+                        status.stringValue = copySummary + (remaining == 0
+                            ? " · Copy complete. Refresh Library when the TV app is open."
+                            : " · Reopen the TV app to send the remaining \(remaining) games.")
+                        return
+                    }
                 } catch {
                     _ = try? await channel.request(["action":"cancel"])
                     throw error

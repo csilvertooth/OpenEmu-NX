@@ -190,7 +190,6 @@ final class SidebarController: NSViewController {
             scroll.drawsBackground = false; scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
             scroll.automaticallyAdjustsContentInsets = false
             let root = NXDesignBackground(color: NXDesign.sidebar)
-            view = root
             let brand = NSTextField(labelWithString: "OpenEmu-NX"); brand.font = .systemFont(ofSize: 21, weight: .bold); brand.textColor = NXDesign.accent
             let tagline = NSTextField(labelWithString: "Your games. Together."); tagline.font = .systemFont(ofSize: 12); tagline.textColor = NXDesign.secondary
             let branding = NSStackView(views: [brand, tagline]); branding.orientation = .vertical; branding.alignment = .leading; branding.spacing = 6
@@ -198,7 +197,10 @@ final class SidebarController: NSViewController {
             settings.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: nil)
             let note = NSTextField(labelWithString: "Library stays on this Mac"); note.textColor = NXDesign.secondary; note.font = .systemFont(ofSize: 11)
             for child in [branding, scroll, settings, note] { child.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(child) }
-            NSLayoutConstraint.activate([branding.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 28), branding.topAnchor.constraint(equalTo: root.topAnchor, constant: 28), branding.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -20), scroll.topAnchor.constraint(equalTo: branding.bottomAnchor, constant: 18), scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12), scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12), scroll.bottomAnchor.constraint(equalTo: settings.topAnchor, constant: -12), settings.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24), settings.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24), settings.heightAnchor.constraint(equalToConstant: 38), settings.bottomAnchor.constraint(equalTo: note.topAnchor, constant: -24), note.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24), note.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16)])
+            NSLayoutConstraint.activate([branding.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 28), branding.topAnchor.constraint(equalTo: root.topAnchor, constant: 28), branding.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -20), scroll.topAnchor.constraint(equalTo: branding.bottomAnchor, constant: 18), scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12), scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12), settings.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24), settings.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24), settings.heightAnchor.constraint(equalToConstant: 38), settings.bottomAnchor.constraint(equalTo: note.topAnchor, constant: -24), note.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24), note.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -16)])
+            // Move the scanner before releasing the original nib's sidebar.
+            gameScannerViewController.installScanner(in: root, above: settings)
+            view = root
         }
         sidebarView.registerForDraggedTypes([.fileURL, .game, Self.reorderType])
         sidebarView.setDraggingSourceOperationMask(.move, forLocal: true)

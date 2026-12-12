@@ -1405,9 +1405,8 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             config["allow_rom_transfer"] = self.standaloneConfiguration != nil ? self.directShareROM.state == .on : self.shareROM.state == .on
             config["game_name"] = rom.game?.displayName ?? "Host game"
             config["system_identifier"] = rom.game?.system?.systemIdentifier ?? ""
-            if let artworkURL=rom.game?.boxImage?.imageURL,let image=NSImage(contentsOf:artworkURL) {
-                let thumbnail=NSImage(size:NSSize(width:160,height:120),flipped:false){rect in image.draw(in:rect);return true}
-                if let tiff=thumbnail.tiffRepresentation,let bitmap=NSBitmapImageRep(data:tiff),let data=bitmap.representation(using:.jpeg,properties:[.compressionFactor:0.7]),data.count<=8192 {config["game_artwork"]=data.base64EncodedString()}
+            if self.room?["role"] as? String == "host" || self.standaloneConfiguration?["standalone_role"] as? String == "host" {
+                self.addDownloadMetadata(rom,to:&config)
             }
             self.currentAutosaveURL = nil
             if self.room?["role"] as? String == "host" {
@@ -2328,6 +2327,28 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             status.stringValue = "Room update failed: " + error.localizedDescription
         }
     }
+    private func addDownloadMetadata(_ rom:OEDBRom,to config:inout [String:Any]) {
+        if let summary=rom.game?.gameDescription {
+            config["game_summary"]=String(decoding:summary.utf8.prefix(8000),as:UTF8.self)
+        }
+        guard let url=rom.game?.boxImage?.imageURL,let image=NSImage(contentsOf:url),
+              image.size.width>0,image.size.height>0 else{return}
+        for edge in [320,200,128] {
+            let scale=CGFloat(edge)/max(image.size.width,image.size.height)
+            let size=NSSize(width:max(1,round(image.size.width*scale)),height:max(1,round(image.size.height*scale)))
+            guard let bitmap=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:Int(size.width),pixelsHigh:Int(size.height),bitsPerSample:8,samplesPerPixel:3,hasAlpha:false,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0),
+                  let context=NSGraphicsContext(bitmapImageRep:bitmap) else{continue}
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current=context
+            context.imageInterpolation = .high
+            image.draw(in:NSRect(origin:.zero,size:size))
+            NSGraphicsContext.restoreGraphicsState()
+            if let data=bitmap.representation(using:.jpeg,properties:[.compressionFactor:0.8]),data.count<=24576 {
+                config["game_artwork"]=data.base64EncodedString()
+                break
+            }
+        }
+    }
     private func sendRequestedROM(base: URL, roomID: String) async throws {
         guard let selectedROM else { throw fail("Choose the host’s game first.") }
         let rom = try await preparedROM(selectedROM).url
@@ -2338,6 +2359,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         var config: [String: Any] = ["endpoint": base.absoluteString, "room_id": roomID, "token": memberToken,
                                     "rom_transfer_progress": progressURL.path, "rom": rom.path, "serve_rom": true, "headless": true, "allow_rom_transfer": true,
                                     "connection": "automatic", "rollback": true, "delay": 3]
+        addDownloadMetadata(selectedROM,to:&config)
         if let servers = try selectedSTUN() { config["stun_servers"] = servers }
         config["connection"]="direct"
         config["room_events_url"]=Bundle.main.object(forInfoDictionaryKey:"NXRoomEventsURL") as? String

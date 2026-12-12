@@ -85,6 +85,6 @@ final class ControlsKeyHeadline: ControlsLabel {
 final class ControlsKeyLabel: ControlsLabel {
     
     override func setUpAttributes() {
-        alignment = .right
+        alignment = .left
     }
 }

@@ -56,6 +56,31 @@ extension XCTestCase {
 
 class ROMImporterTests: XCTestCase {
 
+    func testCueOwnsOnlyItsSelectedTracks() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cue = folder.appendingPathComponent("Disc.CUE")
+        let data = folder.appendingPathComponent("Track 1.bin")
+        let audio = folder.appendingPathComponent("Track 2.BIN")
+        let standalone = folder.appendingPathComponent("Cartridge.bin")
+        for url in [data, audio, standalone] { try Data([1]).write(to: url) }
+        let text = """
+        FILE "Track 1.bin" BINARY
+          TRACK 01 MODE2/2352
+            INDEX 01 00:00:00
+        FILE "Track 2.BIN" BINARY
+          TRACK 02 AUDIO
+            INDEX 01 00:00:00
+        """
+        try text.write(to: cue, atomically: true, encoding: .utf8)
+        let selection = [data, standalone, cue, audio, data]
+        XCTAssertEqual(ImportOperation.importCandidates(in: selection), [standalone, cue])
+        XCTAssertEqual(ImportOperation.importCandidates(in: [data]), [data])
+        try FileManager.default.removeItem(at: audio)
+        XCTAssertEqual(ImportOperation.importCandidates(in: [data, cue]), [data, cue])
+    }
+
     func testDreamcastGDIContentHashUsesReferencedTracks() throws {
         let rootURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("OpenEmu-GDIHashTests-")

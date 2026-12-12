@@ -8,7 +8,7 @@
 
 **OpenEmu-NX brings online multiplayer to your Mac game library.** Host a game, share an invite, and pick up the same multiplayer save together next time. Built on [OpenEmu-Silicon](https://github.com/OpenEmu-Silicon/OpenEmu-Silicon) and [OpenEmu](https://github.com/OpenEmu/OpenEmu), NX keeps the native Mac library and adds rollback netplay, a dedicated Metal renderer for online play, and tools for managing ROM hacks.
 
-**[Download OpenEmu-NX 0.1.9 for Apple Silicon Macs](https://github.com/csilvertooth/OpenEmu-NX/releases/download/v0.1.9/OpenEmu-NX-0.1.9.dmg)** (macOS 14 or later).
+**[Download OpenEmu-NX 0.9 for Apple Silicon Macs](https://github.com/csilvertooth/OpenEmu-NX/releases/download/v0.9/OpenEmu-NX-0.9.dmg)** (macOS 14 or later).
 
 **tvOS coming soon.**
 
@@ -27,7 +27,7 @@ Local games still use OpenEmu’s core plug-ins. SNES Network Play runs in a sep
 Online play is experimental. Start with a **SNES game or ROM hack** and use the same OpenEmu-NX version on both Macs. Check [game compatibility](docs/netplay-compatibility.md) before you play.
 
 - **Host or join a lobby.** List a public game or share a private invite code. Add a password or allow spectators. Players with a verified game connect automatically when the host starts.
-- **Connect by address.** In 0.1.9, open **Network Play → Join Game → Direct Connect**. Enter the host address, UDP port and player code. Choose **Join Lobby** with a matching game or **Download & Join…** if the host allows transfers. See the [Direct Connect guide](docs/HOSTING.md).
+- **Connect by address.** Open **Network Play → Join Game → Direct Connect**. Enter the host address, UDP port and player code. Choose **Join Lobby** with a matching game or **Download & Join…** if the host allows transfers. See the [Direct Connect guide](docs/HOSTING.md).
 - **Match the exact game revision.** NX checks the game’s SHA-256 hash against your library. Optional [game transfers](docs/rom-transfer.md) require host permission and confirmation that you own the game. Spectators need their own copy.
 - **Resume together.** The host can reopen a multiplayer save and invite the other player back. Each player keeps their own controller mappings.
 
