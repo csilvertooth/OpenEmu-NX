@@ -58,10 +58,10 @@ inline Bytes encodeStream(const StreamBundle &bundle){
  auto result=streamHeader(bundle.frame,bundle.width,bundle.height,unsigned(bundle.audio.size()/4),counts,codec,codec==1?unsigned(palette.size()/2):0);result.insert(result.end(),zipped.begin(),zipped.end());return result;
 }
 inline StreamBundle decodeStream(const Bytes &b) {
- Reader r{b};unsigned frame=r.get(4),w=r.get(2),h=r.get(2),samples=r.get(2);
+ Reader r{b};unsigned frame=static_cast<unsigned>(r.get(4)),w=static_cast<unsigned>(r.get(2)),h=static_cast<unsigned>(r.get(2)),samples=static_cast<unsigned>(r.get(2));
  std::array<unsigned,SpectatorHistory> previous{};size_t previousSamples=0;
- for(auto &count:previous){count=r.get(2);if(count>SpectatorMaxSamples)throw std::runtime_error("Invalid spectator history");previousSamples+=count;}
- unsigned codec=r.get(1),paletteCount=r.get(2);if(codec>2)throw std::runtime_error("Unknown spectator codec");
+ for(auto &count:previous){count=static_cast<unsigned>(r.get(2));if(count>SpectatorMaxSamples)throw std::runtime_error("Invalid spectator history");previousSamples+=count;}
+ unsigned codec=static_cast<unsigned>(r.get(1)),paletteCount=static_cast<unsigned>(r.get(2));if(codec>2)throw std::runtime_error("Unknown spectator codec");
  if(!frame || !w || w>512 || !h || h>478 || !samples || samples>SpectatorMaxSamples || b.size()>StreamMaxPayloadBytes || b.size()<=StreamHeaderBytes)
   throw std::runtime_error("Invalid spectator bundle");
  if((codec!=1 && paletteCount) || (codec==1 && (!paletteCount || paletteCount>256 || paletteCount>size_t(w)*h)))throw std::runtime_error("Invalid spectator palette count");
@@ -70,7 +70,7 @@ inline StreamBundle decodeStream(const Bytes &b) {
  const size_t pixelCount=size_t(w)*h,videoBytes=pixelCount*2;const size_t encodedVideoBytes=codec==1?paletteCount*2+pixelCount:videoBytes;const size_t rawBytes=encodedVideoBytes+(samples+previousSamples)*4;
  if(rawBytes>StreamMaxDecodedBytes)throw std::runtime_error("Invalid spectator decoded size");
  Bytes raw(rawBytes);
- z_stream z{};z.next_in=const_cast<Bytef*>(b.data()+StreamHeaderBytes);z.avail_in=b.size()-StreamHeaderBytes;z.next_out=raw.data();z.avail_out=raw.size();
+ z_stream z{};z.next_in=const_cast<Bytef*>(b.data()+StreamHeaderBytes);z.avail_in=static_cast<uInt>(b.size()-StreamHeaderBytes);z.next_out=raw.data();z.avail_out=static_cast<uInt>(raw.size());
  if(inflateInit(&z)!=Z_OK)throw std::runtime_error("Cannot decode spectator bundle");
  int result=inflate(&z,Z_FINISH);bool valid=result==Z_STREAM_END && z.total_out==raw.size() && z.avail_in==0;inflateEnd(&z);
  if(!valid)throw std::runtime_error("Invalid spectator payload");

@@ -83,7 +83,7 @@ final class NXROMHackController: NSWindowController, NSTableViewDataSource, NSTa
     }
     private func buildWindow() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 650), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.title = "Add ROM Hack"; window.minSize = NSSize(width: 680, height: 600)
+        window.nxCenteredTitle("Add ROM Hack"); window.minSize = NSSize(width: 680, height: 600)
         window.isReleasedWhenClosed = false; self.window = window
         let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false

@@ -77,12 +77,23 @@ class PlayerTimeline {
  double origin=0;unsigned first=0,previous=0;
 public:
  static constexpr double Interval=0.016639,Margin=0.008;
- double deadline(unsigned frame,double produced){
+ double deadline(unsigned frame,double produced,double interval=Interval){
   if(!first || frame<=previous){first=frame;origin=produced+Margin;}
-  double due=origin+(frame-first)*Interval;
-  if(produced-due>4*Interval){first=frame;origin=produced+Margin;due=origin;}
+  double due=origin+(frame-first)*interval;
+  if(produced-due>4*interval){first=frame;origin=produced+Margin;due=origin;}
   previous=frame;return due;
  }
+};
+
+// Same two-picture / one-frame jitter cushion as local TV playback. Input
+// sampling and the simulation clock remain independent of presentation.
+class PlayerDisplayFIFO {
+ bool primed=false;
+public:
+ void reset(){primed=false;}
+ bool ready(size_t depth){if(!primed && depth>=2)primed=true;return primed && depth>0;}
+ bool started()const{return primed;}
+ template<class Queue> static unsigned trim(Queue &q){unsigned dropped=0;while(q.size()>2){q.pop_front();++dropped;}return dropped;}
 };
 
 }

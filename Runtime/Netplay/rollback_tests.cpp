@@ -10,13 +10,16 @@ using namespace emu;
 static void require(bool value,const char *message){if(!value)throw std::runtime_error(message);}
 static void check(int code){require(code==EMU_OK,"Runtime call failed");}
 template<class F> void rejects(F fn){bool rejected=false;try{fn();}catch(const std::exception&){rejected=true;}require(rejected,"Invalid input accepted");}
+static std::vector<uint16_t> pixels(const emu_frame &f){std::vector<uint16_t> v;for(unsigned y=0;y<f.height;++y)v.insert(v.end(),f.video+y*f.pitch,f.video+y*f.pitch+f.width);return v;}
 static void unit(){
  uint64_t state=0;unsigned emitted=0,confirmed=0;std::vector<std::array<uint16_t,2>> applied,journal;
  Rollback r(0,[&](){Rollback::State b(8);memcpy(b.data(),&state,8);return b;},[&](const auto &b){memcpy(&state,b.data(),8);},
  [&](unsigned,uint16_t a,uint16_t b,bool replay){state=state*31+a+17*b;if(!replay){++emitted;applied.push_back({a,b});}},[&](unsigned n,const auto &){require(journal.size()==n,"Checkpoint preceded confirmed input journal");++confirmed;},
  [&](unsigned n,uint16_t a,uint16_t b){require(n==journal.size()+1,"Confirmed input duplicated or skipped");journal.push_back({a,b});});
  for(unsigned f=1;f<=12;f++)r.advance(f==2?4:0);
- require(!r.ready(),"Prediction horizon not bounded");rejects([&]{r.advance(0);});
+ Rollback bounded(0,[]{return Rollback::State(8);},[](const auto &){},[](unsigned,uint16_t,uint16_t,bool){},[](unsigned,const auto &){});
+ for(unsigned f=0;f<Rollback::Horizon;++f)bounded.advance(0);
+ require(!bounded.ready(),"Prediction horizon not bounded");rejects([&]{bounded.advance(0);});
  require(applied[1][0]==4 && applied[2][0]==0,"Local tap shifted or stretched");
  r.putRemote(3,0);r.putRemote(2,8);r.putRemote(1,0);r.putRemote(2,8);
  rejects([&]{r.putRemote(2,4);});rejects([&]{r.putRemote(0,0);});rejects([&]{r.putRemote(1000,0);});rejects([&]{r.putRemote(4,4096);});
@@ -44,10 +47,11 @@ int main(int argc,char **argv){try{
  auto capture=[&](){Rollback::State s(size);check(emu_state_copy(core,s.data(),size));return s;};
  auto initial=capture();std::map<unsigned,Rollback::State> reference;
  for(unsigned n=1;n<=trace.size();n++){emu_frame out{};check(emu_step(core,trace[n-1][0],trace[n-1][1],&out));if(n%60==0)reference[n]=capture();}
+ emu_frame referenceNext{};check(emu_step(core,0,0,&referenceNext));auto nextVideo=pixels(referenceNext);std::vector<int16_t> nextAudio(referenceNext.audio,referenceNext.audio+referenceNext.audio_frames*2);
  for(unsigned local=0;local<2;local++){
   check(emu_state_restore(core,initial.data(),size));unsigned emitted=0,checks=0;uint64_t maxReplayUS=0;
   Rollback rb(local,capture,[&](const auto &s){check(emu_state_restore(core,s.data(),uint32_t(s.size())));},
-   [&](unsigned n,uint16_t p1,uint16_t p2,bool replay){require((local?p2:p1)==trace[n-1][local],"Local input changed during replay");emu_frame out{};check(emu_step(core,p1,p2,&out));if(!replay)++emitted;},
+   [&](unsigned n,uint16_t p1,uint16_t p2,bool replay){require((local?p2:p1)==trace[n-1][local],"Local input changed during replay");emu_frame out{};uint16_t pads[]={p1,p2};check(replay ? emu_step_players_replay(core,pads,2,&out) : emu_step(core,p1,p2,&out));if(!replay)++emitted;},
    [&](unsigned n,const auto &s){require(s==reference.at(n),"Confirmed Snes9x state differs from reference");++checks;});
   std::multimap<unsigned,unsigned> delivery;
   for(unsigned n=1;n<=trace.size();n++)delivery.emplace(n+(n%17==0?10:1+n%7),n);
@@ -59,6 +63,7 @@ int main(int argc,char **argv){try{
    if(rb.ready() && rb.next()<=trace.size())rb.advance(trace[rb.next()-1][local]);
   }
   require(emitted==trace.size() && checks==150 && capture()==reference.at(9000),"Final state or output count differs");
+  emu_frame visible{};check(emu_step(core,0,0,&visible));require(pixels(visible)==nextVideo && std::vector<int16_t>(visible.audio,visible.audio+visible.audio_frames*2)==nextAudio,"Next visible video/audio differs after replay");
   std::cout<<"PASS real Snes9x player "<<local+1<<": 9000 frames, "<<checks<<" matching checkpoints, "<<rb.rollbackCount<<" rollbacks, max depth "<<rb.maximumDepth<<", max replay us "<<maxReplayUS<<", state bytes "<<size<<"\n";
  }
  emu_destroy(core);return 0;

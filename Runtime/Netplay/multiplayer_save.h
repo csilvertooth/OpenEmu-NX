@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Chris Silvertooth. SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 #include "wire.h"
-#include <openssl/sha.h>
+#include "sha256_digest.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -16,7 +16,7 @@
 
 namespace emu {
 using SaveDigest=std::array<uint8_t,32>;
-inline SaveDigest saveDigest(const Bytes &bytes){SaveDigest d{};SHA256(bytes.data(),bytes.size(),d.data());return d;}
+inline SaveDigest saveDigest(const Bytes &bytes){SaveDigest d{};digestSHA256(bytes.data(),bytes.size(),d.data());return d;}
 inline SaveDigest saveDigestFromHex(const std::string &text){
  if(text.size()!=64)throw std::runtime_error("Invalid saved-game identity hash");
  SaveDigest result{};auto digit=[](char c)->unsigned{if(c>='0'&&c<='9')return c-'0';if(c>='a'&&c<='f')return c-'a'+10;throw std::runtime_error("Invalid saved-game identity hash");};
@@ -28,6 +28,15 @@ struct SaveIdentity {
  SaveDigest rom{},runtime{},initialState{};
  bool operator==(const SaveIdentity &b)const{return profile==b.profile && rom==b.rom && runtime==b.runtime && initialState==b.initialState;}
 };
+enum class SaveLoadPolicy { ExactRuntime, VerifyReplay };
+inline bool replayProfileFamily(const std::string &a,const std::string &b){
+ if(a==b)return true;
+ for(const std::string prefix:{"oe1.nes.","oe1.sg.","oe1.gbalink."}){
+  auto valid=[&](const std::string &p){return p.size()==prefix.size()+64 && p.compare(0,prefix.size(),prefix)==0 && std::all_of(p.begin()+prefix.size(),p.end(),[](char c){return (c>='0'&&c<='9')||(c>='a'&&c<='f');});};
+  if(valid(a)&&valid(b))return true;
+ };return false;
+}
+inline bool replayIdentity(const SaveIdentity &a,const SaveIdentity &b){return a.rom==b.rom && a.initialState==b.initialState && replayProfileFamily(a.profile,b.profile);}
 using SaveInputs=std::array<uint16_t,5>;
 struct SaveRun {uint32_t frames;uint16_t player1,player2;std::array<uint16_t,3> extra{};
  SaveInputs inputs()const{return {player1,player2,extra[0],extra[1],extra[2]};}
@@ -75,25 +84,29 @@ public:
   }
  }
  Bytes encode()const{
+  if(verificationRequired_)throw std::runtime_error("Replay verification is required before migrating this saved game");
   validateIdentity(identity);if(players<2 || players>5)throw std::runtime_error("Invalid saved player count");if(!frames_ || runs_.empty())throw std::runtime_error("Cannot save an empty multiplayer game");
   Bytes b{'E','M','U','X','J','N','L','1'};appendValue(b,players>2?2:1,2);appendValue(b,players>2?players:0,2);appendValue(b,frames_,4);appendValue(b,runs_.size(),4);appendValue(b,identity.profile.size(),2);appendValue(b,0,2);
   for(const auto &d:{identity.rom,identity.runtime,identity.initialState,finalState})b.insert(b.end(),d.begin(),d.end());
   b.insert(b.end(),identity.profile.begin(),identity.profile.end());for(const auto &run:runs_){appendValue(b,run.frames,4);appendValue(b,run.player1,2);appendValue(b,run.player2,2);for(unsigned p=2;p<players;++p)appendValue(b,run.extra[p-2],2);}
   auto digest=saveDigest(b);b.insert(b.end(),digest.begin(),digest.end());return b;
  }
- static SaveJournal decode(const Bytes &b,const SaveIdentity &expected){
+ static SaveJournal decode(const Bytes &b,const SaveIdentity &expected,SaveLoadPolicy policy=SaveLoadPolicy::ExactRuntime){
   validateIdentity(expected);
   constexpr size_t fixed=24+128+32;
   if(b.size()<fixed || b.size()>MaxBytes || !std::equal(b.begin(),b.begin()+8,"EMUXJNL1"))throw std::runtime_error("Invalid multiplayer save format");
   Bytes body(b.begin(),b.end()-32);auto digest=saveDigest(body);if(!std::equal(digest.begin(),digest.end(),b.end()-32))throw std::runtime_error("Multiplayer save integrity check failed");
-  Reader r{body};r.pos=8;unsigned version=r.get(2),flags=r.get(2);
+  Reader r{body};r.pos=8;unsigned version=static_cast<unsigned>(r.get(2)),flags=static_cast<unsigned>(r.get(2));
   if((version!=1 || flags!=0) && (version!=2 || flags<3 || flags>5))throw std::runtime_error("Unsupported multiplayer save version");
   unsigned players=version==1?2:flags;
   auto frames=uint32_t(r.get(4)),count=uint32_t(r.get(4));unsigned profileLength=unsigned(r.get(2));
   if(r.get(2)!=0 || !frames || frames>MaxFrames || !count || count>MaxRuns || !profileLength || profileLength>128 || body.size()!=24+128+profileLength+size_t(count)*(4+2*players))throw std::runtime_error("Invalid multiplayer save bounds");
   SaveJournal j;j.players=players;for(auto *d:{&j.identity.rom,&j.identity.runtime,&j.identity.initialState,&j.finalState})for(auto &value:*d)value=uint8_t(r.get(1));
   for(unsigned i=0;i<profileLength;++i)j.identity.profile+=char(r.get(1));validateIdentity(j.identity);
-  if(!(j.identity==expected))throw std::runtime_error("Saved game requires the same ROM and runtime");
+  if(!(j.identity==expected)){
+   if(policy!=SaveLoadPolicy::VerifyReplay || !replayIdentity(j.identity,expected))throw std::runtime_error("Saved game needs a compatible ROM, core profile and initial state; original kept unchanged");
+   j.verificationRequired_=true;
+  }
   uint64_t total=0;j.runs_.reserve(count);
   for(uint32_t i=0;i<count;++i){SaveRun run{uint32_t(r.get(4)),uint16_t(r.get(2)),uint16_t(r.get(2))};
    for(unsigned p=2;p<players;++p){run.extra[p-2]=uint16_t(r.get(2));if(run.extra[p-2]>4095)throw std::runtime_error("Invalid saved player input");}
@@ -103,9 +116,13 @@ public:
   }
   if(total!=frames)throw std::runtime_error("Incomplete saved-game input history");r.end();j.frames_=frames;return j;
  }
- void verifyFinal(const SaveDigest &actual)const{if(finalState!=actual)throw std::runtime_error("Saved-game replay state does not match");}
+ void verifyFinal(const SaveDigest &actual)const{if(finalState!=actual)throw std::runtime_error("Saved-game replay differs on this core version. The original save is unchanged and needs a compatible core or converter.");}
+ void adoptVerifiedIdentity(const SaveIdentity &current,const SaveDigest &actual){
+  if(!replayIdentity(identity,current))throw std::runtime_error("Cannot migrate a different game/core save");
+  verifyFinal(actual);identity=current;verificationRequired_=false;
+ }
 private:
- uint32_t frames_=0;std::vector<SaveRun> runs_;
+ bool verificationRequired_=false;uint32_t frames_=0;std::vector<SaveRun> runs_;
  static void appendValue(Bytes &b,uint64_t value,unsigned bytes){emu::append(b,value,bytes);}
  static void validateIdentity(const SaveIdentity &id){
   if(id.profile.empty() || id.profile.size()>128 || !std::all_of(id.profile.begin(),id.profile.end(),[](unsigned char c){return c>=33 && c<=126;}))throw std::runtime_error("Invalid saved-game profile");

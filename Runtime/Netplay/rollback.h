@@ -19,7 +19,7 @@ public:
  using Step=std::function<void(unsigned,uint16_t,uint16_t,bool)>;
  using Confirm=std::function<void(unsigned,const State&)>;
  using ConfirmedInput=std::function<void(unsigned,uint16_t,uint16_t)>;
- static constexpr unsigned Horizon=12,Window=120;
+ static constexpr unsigned Horizon=16,Window=120;
  using MultiStep=std::function<void(unsigned,const Inputs&,bool)>;
  using MultiInput=std::function<void(unsigned,const Inputs&)>;
  Rollback(unsigned localPlayer,Capture capture,Restore restore,Step step,Confirm confirm,ConfirmedInput input={})
@@ -52,13 +52,17 @@ public:
   if(dirty_){
    unsigned start=dirty_;dirty_=0;restore_(frames_.at(start).before);
    ++rollbackCount;maximumDepth=std::max(maximumDepth,next_-start);
-   for(unsigned f=start;f<next_;++f){auto &record=frames_.at(f);record.before=capture();predictInputs(f,record);run(f,record,true);++replayedFrames;}
+   for(unsigned f=start;f<next_;++f){auto &record=frames_.at(f);
+    // Reuse the already-correct starting snapshot. Fully known remote inputs
+    // cannot become dirty again; confirm erases these records immediately.
+    if(f!=start){if(!actual(f))record.before=capture();else record.before.clear();}
+    predictInputs(f,record);run(f,record,true);++replayedFrames;}
   }
   confirm();
  }
  void advance(uint16_t local){
   if(local>4095 || !ready() || dirty_)throw std::runtime_error("Rollback cannot advance");
-  Record record;record.inputs[localPlayer_]=local;predictInputs(next_,record);record.before=capture();
+  Record record;record.inputs[localPlayer_]=local;predictInputs(next_,record);if(!actual(next_))record.before=capture();
   run(next_,record,false);frames_.emplace(next_,std::move(record));++next_;confirm();
  }
 private:

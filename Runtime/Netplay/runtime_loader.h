@@ -2,6 +2,7 @@
 #pragma once
 #include "../Snes9x/emu_runtime.h"
 #include <dlfcn.h>
+#include <TargetConditionals.h>
 #include <cstdlib>
 #include <cstdio>
 #include <string>
@@ -13,9 +14,11 @@ struct NXRuntimeAPI {
  decltype(&::emu_frame_duration_us) duration;
  decltype(&::emu_step) step;
  decltype(&::emu_step_players) stepPlayers;
+ decltype(&::emu_step_players_replay) stepReplay=nullptr;
  decltype(&::emu_state_size) size;
  decltype(&::emu_state_copy) copy;
  decltype(&::emu_state_restore) restore;
+ decltype(&::emu_compatibility_id) compatibility = nullptr;
  NXRuntimeAPI(){
   void *handle=RTLD_DEFAULT;
   const char *backend=getenv("NX_NETPLAY_BACKEND");
@@ -28,8 +31,10 @@ struct NXRuntimeAPI {
   NX_SYMBOL(abi,"emu_runtime_abi") NX_SYMBOL(profile,"emu_runtime_profile") NX_SYMBOL(create,"emu_create")
   NX_SYMBOL(destroy,"emu_destroy") NX_SYMBOL(duration,"emu_frame_duration_us") NX_SYMBOL(step,"emu_step")
   NX_SYMBOL(size,"emu_state_size") NX_SYMBOL(copy,"emu_state_copy") NX_SYMBOL(restore,"emu_state_restore")
+  stepReplay=(backend && std::string(backend)=="openemu")?nullptr:reinterpret_cast<decltype(stepReplay)>(dlsym(handle,"emu_step_players_replay"));
   stepPlayers=reinterpret_cast<decltype(stepPlayers)>(dlsym(handle,"emu_step_players"));
 #undef NX_SYMBOL
+  compatibility=reinterpret_cast<decltype(compatibility)>(dlsym(handle,"emu_compatibility_id"));
  }
  [[noreturn]] static void fail(){const char *error=dlerror();fprintf(stderr,"Network runtime could not load: %s\n",error?error:"unknown backend");exit(70);}
 };

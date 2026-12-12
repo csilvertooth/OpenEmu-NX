@@ -259,7 +259,8 @@ final class LibraryController: NSTabViewController, NSMenuItemValidation {
     // MARK: - Categories
     
     @objc var currentSubviewController: NSViewController? {
-        activeCategory == .games ? gamesShell : categoryControllers[activeCategory]
+        if let browser = gamesShell?.multiplayerBrowser { return browser }
+        return activeCategory == .games ? gamesShell : categoryControllers[activeCategory]
     }
     
     private func switchCategoryFromToolbar() {

@@ -66,6 +66,15 @@ class ImageCollectionViewController: NSViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         
+        // NX embeds this collection below its toolbar; do not reserve the old
+        // full-window toolbar inset again when pinning section headers.
+        if let scrollView=collectionView.enclosingScrollView {
+            scrollView.automaticallyAdjustsContentInsets = false
+            scrollView.contentInsets = NSEdgeInsetsZero
+            scrollView.scrollerInsets = NSEdgeInsetsZero
+            scrollView.contentView.wantsLayer = true
+            scrollView.contentView.layer?.masksToBounds = true
+        }
         itemSize = flowLayout.itemSize
         
         collectionView.registerForDraggedTypes([.fileURL])

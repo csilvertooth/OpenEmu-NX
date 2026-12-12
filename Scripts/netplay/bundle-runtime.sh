@@ -7,7 +7,7 @@ if [[ -z "$cmake_bin" && -x /opt/homebrew/bin/cmake ]]; then cmake_bin=/opt/home
 [[ -n "$cmake_bin" ]] || { echo 'error: CMake is required for Network Play runtime support.' >&2; exit 1; }
 build="$TARGET_TEMP_DIR/NetworkRuntime"
 dest="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers/NetworkPlay"
-"$cmake_bin" -S "$repo/Runtime/Snes9x" -B "$build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
+"$cmake_bin" -S "$repo/Runtime/Snes9x" -B "$build" -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH=@loader_path -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
 "$cmake_bin" --build "$build" --target emu-identity -j 8
 license_dest="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Resources/NetworkPlayLicenses"
 mkdir -p "$dest" "$license_dest"
@@ -25,8 +25,10 @@ cp "$repo/SNES9x/src/LICENSE" "$license_dest/Snes9x-LICENSE"
 gns_root="${EMU_GNS_ROOT:-$repo/Dependencies/GameNetworkingSockets}"
 deps_root="${EMU_DEPS_ROOT:-$repo/Dependencies/macos14.0}"
 gns_archive="${EMU_GNS_ARCHIVE:-$gns_root/build/src/libGameNetworkingSockets_s.a}"
-"$cmake_bin" -S "$repo/Runtime/Netplay" -B "$TARGET_TEMP_DIR/NetworkSession" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DGNS_ROOT="$gns_root" -DGNS_ARCHIVE="$gns_archive" -DDEPS_ROOT="$deps_root" -DRUNTIME_LIBRARY="$build/libemu_snes.dylib" -DOE_FRAMEWORK_DIR="$TARGET_BUILD_DIR"
-"$cmake_bin" --build "$TARGET_TEMP_DIR/NetworkSession" --target emu-live -j 8
+"$cmake_bin" -S "$repo/Runtime/Netplay" -B "$TARGET_TEMP_DIR/NetworkSession" -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH=@loader_path -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DGNS_ROOT="$gns_root" -DGNS_ARCHIVE="$gns_archive" -DDEPS_ROOT="$deps_root" -DRUNTIME_LIBRARY="$build/libemu_snes.dylib" -DOE_FRAMEWORK_DIR="$TARGET_BUILD_DIR"
+targets=(emu-live)
+if [[ "${NX_PRIVATE_CHECKS:-}" == YES ]]; then targets+=(emu-save-tests); fi
+"$cmake_bin" --build "$TARGET_TEMP_DIR/NetworkSession" --target "${targets[@]}" -j 8
 copy_binary "$TARGET_TEMP_DIR/NetworkSession/libemu_openemu.dylib" "$dest/libemu_openemu.dylib"
 copy_binary "$TARGET_TEMP_DIR/NetworkSession/emu-live" "$dest/emu-live"
 cp "$gns_root/LICENSE" "$license_dest/GameNetworkingSockets-LICENSE"

@@ -125,7 +125,7 @@ namespace Nes
 
 			void Action53::set_prg(void)
 			{
-				byte prglo, prghi;
+				byte prglo = 0, prghi = 0;
 				byte prg_inner_b = preg[1];
 				byte prg_outer_b = (preg[3] << 1);
 

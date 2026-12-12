@@ -17,15 +17,15 @@
         <window identifier="LibraryWindow" title="OpenEmu-NX" allowsToolTipsWhenApplicationIsInactive="NO" autorecalculatesKeyViewLoop="NO" visibleAtLaunch="NO" frameAutosaveName="LibraryWindow" animationBehavior="default" tabbingMode="disallowed" id="3" userLabel="Library Window - Library">
             <windowStyleMask key="styleMask" titled="YES" closable="YES" miniaturizable="YES" resizable="YES" fullSizeContentView="YES"/>
             <windowCollectionBehavior key="collectionBehavior" fullScreenPrimary="YES"/>
-            <rect key="contentRect" x="196" y="114" width="845" height="555"/>
+            <rect key="contentRect" x="196" y="114" width="1080" height="555"/>
             <rect key="screenRect" x="0.0" y="0.0" width="1440" height="875"/>
-            <value key="minSize" type="size" width="800" height="555"/>
+            <value key="minSize" type="size" width="940" height="555"/>
             <view key="contentView" id="4">
-                <rect key="frame" x="0.0" y="0.0" width="845" height="555"/>
+                <rect key="frame" x="0.0" y="0.0" width="1080" height="555"/>
                 <autoresizingMask key="autoresizingMask" widthSizable="YES"/>
                 <subviews>
                     <customView fixedFrame="YES" translatesAutoresizingMaskIntoConstraints="NO" id="Brq-1C-d34">
-                        <rect key="frame" x="0.0" y="0.0" width="845" height="555"/>
+                        <rect key="frame" x="0.0" y="0.0" width="1080" height="555"/>
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                     </customView>
                 </subviews>

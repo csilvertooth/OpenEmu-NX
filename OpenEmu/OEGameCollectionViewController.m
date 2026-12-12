@@ -71,7 +71,7 @@ static NSString * const OEGameTableSortDescriptorsKey = @"OEGameTableSortDescrip
     
     // Restore grid/list view mode.
     OECollectionViewControllerViewTag tag = [[NSUserDefaults standardUserDefaults] integerForKey:OELastCollectionViewKey];
-    self.selectedViewTag = tag != -1 ? tag : 0;
+    self.selectedViewTag = tag == OEListViewTag ? OEListViewTag : OEGridViewTag;
 
     [[self listView] setDraggingSourceOperationMask:NSDragOperationCopy forLocal:NO];
 

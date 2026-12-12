@@ -1,11 +1,13 @@
 # Testing Network Play
 
-Install the same OpenEmu-NX build on both Macs. Each player imports their own matching game into their local library. This beta allows experimental SNES games and ROM hacks; consult the compatibility indicator for validation status.
+Install the same OpenEmu-NX build on both Macs. Each player imports their own matching game into their local library. Network Play supports experimental SNES games and ROM hacks; consult the compatibility indicator for validation status.
+
+For address-based play, see [Direct Connect](HOSTING.md). For a lobby game, follow these steps.
 
 1. Open Network Play. Set your player name on Host Game or Join Game. The host may choose a fallback relay; direct play is tried first.
 2. The host chooses a library game and creates a room. Public rooms appear on Join Game after Refresh Games; private rooms require the host's invite.
 3. The other player joins the public room or enters its invite code. The app selects an exact SHA-256 match from the imported library. If no match is found, it asks you to choose and verify a library game; mismatched files cannot join. The central lobby resolves the invite and supplies the room’s connection information. Invite joins use Automatic connectivity, preferring direct play with relay fallback.
-4. When both players are present, the host starts the game and the guest connects. A running connection is shown as Connected.
+4. When both players are present, the host starts the game and the guest connects automatically. A running connection is shown as Connected.
 5. Use Leave Room to finish. The host's confirmed multiplayer progress is saved automatically; export a separate copy when needed.
 
 Room passwords are separate from invite codes. Spectators use the host's spectator/password settings and do not consume player slots. A ROM hash mismatch is not fixed by renaming a file; use the same game revision.

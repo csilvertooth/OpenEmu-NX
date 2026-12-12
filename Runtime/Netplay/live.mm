@@ -1,17 +1,21 @@
 // Copyright (c) 2026 Chris Silvertooth. SPDX-License-Identifier: BSD-3-Clause
+#import <TargetConditionals.h>
 #import <Cocoa/Cocoa.h>
 #import <AVFoundation/AVFoundation.h>
 #import <GameController/GameController.h>
 #import <QuartzCore/QuartzCore.h>
+#include "../Video/NXMetalVideo.inc"
 #include <mach/mach_time.h>
+#include <time.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <netdb.h>
 #include <steam/steamnetworkingsockets.h>
 #include <steam/isteamnetworkingutils.h>
-#include <openssl/sha.h>
+#include "sha256_digest.h"
 #include <zlib.h>
 #include "emu_runtime.h"
 #include "lockstep.h"
@@ -20,12 +24,14 @@
 #include "multiplayer_save.h"
 #include "input_transport.h"
 #include "lobby_retry.h"
+#include "standalone_access.h"
 #include "wire.h"
 #include "spectator_stream.h"
 #include "audio_ring.h"
 #include "presentation_clock.h"
-#include <chrono>
+#include "session_clock.h"
 #include <cmath>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -46,7 +52,7 @@ static std::string str(NSString *s){return s ? s.UTF8String : "";}
 static NSString *ns(const std::string &s){return [NSString stringWithUTF8String:s.c_str()];}
 #include "runtime_loader.h"
 static Bytes readFile(const std::string &p){std::ifstream f(p,std::ios::binary|std::ios::ate);if(!f || f.tellg()<0 || f.tellg()>32*1024*1024)throw std::runtime_error("Cannot read game/runtime");Bytes b((size_t)f.tellg());f.seekg(0);f.read((char*)b.data(),b.size());if(!f)throw std::runtime_error("Read failed");return b;}
-static std::string hash(const Bytes &b){unsigned char h[32];SHA256(b.data(),b.size(),h);std::ostringstream o;for(auto c:h)o<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(c);return o.str();}
+static std::string hash(const Bytes &b){unsigned char h[32];emu::digestSHA256(b.data(),b.size(),h);std::ostringstream o;for(auto c:h)o<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(c);return o.str();}
 static void check(int r){if(r)throw std::runtime_error("Emulation runtime failed");}
 static Bytes json(NSDictionary *d){NSData *data=[NSJSONSerialization dataWithJSONObject:d options:0 error:nil];auto p=(const uint8_t*)data.bytes;return Bytes(p,p+data.length);}
 static NSDictionary *object(const Bytes &b){if(b.size()>131072)throw std::runtime_error("Oversized control message");id o=[NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:b.data() length:b.size()] options:0 error:nil];if(![o isKindOfClass:NSDictionary.class])throw std::runtime_error("Invalid control message");return o;}
@@ -85,6 +91,18 @@ static NSDictionary *connectionSettings(NSDictionary *admission,bool allowRelay,
  // Normal session polls never authorize relay use. Ignore their TURN fields,
  // including replies from an older lobby, and use only the explicit grant.
  id grant=config[@"relay_network"];
+ if(allowRelay && [grant isKindOfClass:NSDictionary.class] && grant[@"relay_broker"]){
+  NSURLComponents *origin=[NSURLComponents componentsWithString:grant[@"relay_broker"]];
+  NSString *ticket=grant[@"relay_ticket"];
+  if(![origin.scheme isEqual:@"https"] || !origin.host.length || origin.user || origin.password || origin.query || origin.fragment || (origin.path.length && ![origin.path isEqual:@"/"]) || ![ticket isKindOfClass:NSString.class] || ticket.length!=43)throw std::runtime_error("Invalid relay service authorization");
+  origin.path=@"/v1/credentials";NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:origin.URL];request.HTTPMethod=@"POST";request.timeoutInterval=5;
+  [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];request.HTTPBody=[NSJSONSerialization dataWithJSONObject:@{@"ticket":ticket} options:0 error:nil];
+  dispatch_semaphore_t done=dispatch_semaphore_create(0);__block NSData *data=nil;__block NSInteger code=0;
+  NSURLSessionDataTask *task=[http dataTaskWithRequest:request completionHandler:^(NSData *d,NSURLResponse *r,NSError *e){data=d;code=e?0:((NSHTTPURLResponse*)r).statusCode;dispatch_semaphore_signal(done);}];[task resume];
+  if(dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,6*NSEC_PER_SEC))){[task cancel];throw std::runtime_error("Your selected relay did not respond. Choose direct play or another relay.");}
+  if(code!=200 || data.length>4096)throw std::runtime_error("Your selected relay could not authorize this connection. Choose direct play or another relay.");
+  id reply=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];if(![reply isKindOfClass:NSDictionary.class])throw std::runtime_error("Invalid relay response");grant=reply[@"network"];
+ }
  if(!allowRelay || !grant){
   if(requireRelay)throw std::runtime_error("Connect again to request relay access");
   return settings;
@@ -102,6 +120,39 @@ static NSDictionary *connectionSettings(NSDictionary *admission,bool allowRelay,
  if(![username hasPrefix:prefix])throw std::runtime_error("Relay authorization belongs to a different room");
  settings[@"turn_servers"]=turn;settings[@"turn_username"]=username;settings[@"turn_password"]=password;settings[@"turn_expires_at"]=expiry;
  return settings;
+}
+// Standalone admission is local only. No directory, HTTP lease, or relay grant.
+static bool standalone(){return [config[@"standalone"] isEqual:@YES];}
+static NSDictionary *standaloneAdmission(){
+ NSString *key=config[@"connection_key"],*role=config[@"standalone_role"];
+ if(![key isKindOfClass:NSString.class])throw std::runtime_error("Enter the host’s six-digit game code");
+ auto code=nx_direct::normalize(str(key));if(code.empty())throw std::runtime_error("Enter the host’s six-digit game code");
+ if(![role isEqual:@"host"] && ![role isEqual:@"guest"] && ![role isEqual:@"spectator"])throw std::runtime_error("Invalid Direct Connect role");
+ if(![config[@"compatibility"] isKindOfClass:NSDictionary.class])throw std::runtime_error("Missing game compatibility");
+ if(![config[@"direct_port"] isKindOfClass:NSNumber.class] || [config[@"direct_port"] intValue]<1024 || [config[@"direct_port"] intValue]>65535)throw std::runtime_error("Choose a UDP port from 1024 to 65535");
+ auto derive=[&](const char *purpose){std::string value=code+purpose;return ns(hash(Bytes(value.begin(),value.end())));};
+ NSString *guestKey=derive("guest"),*hostKey=derive("host");
+ // Watch codes have an independent session and never authorize player or ROM requests.
+ NSDictionary *watch=@{};
+ if([role isEqual:@"host"] && [config[@"watch_code"] isKindOfClass:NSString.class]){
+  auto watchCode=nx_direct::normalize(str(config[@"watch_code"]));
+  int limit=[config[@"spectator_limit"] intValue];
+  if(watchCode.empty() || watchCode==code || limit<1 || limit>16)throw std::runtime_error("Invalid spectator settings");
+  auto watchValue=[&](const char *purpose){auto value=watchCode+purpose;return ns(hash(Bytes(value.begin(),value.end())));};
+  watch=@{@"key":watchValue("guest"),@"host":watchValue("host"),@"session":watchValue("session"),@"limit":@(limit)};
+ }
+ return @{@"watch":watch,@"room":@{@"role":role,@"capacity":@2,@"player_slot":@1,@"compatibility":config[@"compatibility"]},
+  @"session":@{@"id":derive("session"),@"address":config[@"direct_address"]?:@"",@"port":config[@"direct_port"],@"delay":@3},
+  @"play_key":guestKey,@"host_key":hostKey,@"peers":@[@{@"key":guestKey,@"role":@"guest",@"slot":@1}]};
+}
+static bool parseDirectAddress(SteamNetworkingIPAddr &address,const std::string &hostname,unsigned port){
+ if(hostname.empty() || hostname.size()>253 || hostname.find_first_of("/\\@?# \t\r\n")!=std::string::npos)return false;
+ addrinfo hints{},*result=nullptr;hints.ai_family=AF_UNSPEC;hints.ai_socktype=SOCK_DGRAM;
+ if(getaddrinfo(hostname.c_str(),nullptr,&hints,&result))return false;
+ bool valid=false;for(auto p=result;p;p=p->ai_next){char numeric[NI_MAXHOST];if(getnameinfo(p->ai_addr,p->ai_addrlen,numeric,sizeof(numeric),nullptr,0,NI_NUMERICHOST))continue;
+  std::string endpoint=p->ai_family==AF_INET6?"["+std::string(numeric)+"]:"+std::to_string(port):std::string(numeric)+":"+std::to_string(port);
+  if(address.ParseString(endpoint.c_str())){valid=true;break;}}
+ freeaddrinfo(result);return valid;
 }
 static double requestSecondsLeft(Clock::time_point deadline){double remaining=std::chrono::duration<double>(deadline-Clock::now()).count();if(remaining<=0)throw LobbyHTTPError(0,"Lobby operation deadline reached");return std::min(4.0,remaining);}
 static bool waitHTTP(dispatch_semaphore_t done,Clock::time_point deadline){auto remaining=std::chrono::duration_cast<std::chrono::nanoseconds>(deadline-Clock::now()).count();return remaining<=0 || dispatch_semaphore_wait(done,dispatch_time(DISPATCH_TIME_NOW,remaining));}
@@ -131,6 +182,7 @@ static NSDictionary *apiAttempt(NSString *action,NSString *method,NSDictionary *
  auto p=(const uint8_t*)data.bytes;return object(Bytes(p,p+data.length));
 }
 static NSDictionary *api(NSString *action,NSString *method,NSDictionary *body=nil){
+ if(standalone())return standaloneAdmission();
  // Room membership requests remain bounded and run on control workers. Relay
  // access was requested once before launch; no credential refresh or
  // installation check is performed during gameplay.
@@ -139,16 +191,38 @@ static NSDictionary *api(NSString *action,NSString *method,NSDictionary *body=ni
 static std::atomic<uint64_t> lobbyTransientRetries{0},signalTransientRetries{0};
 static std::atomic<bool> lobbyRetrying{false},signalRetrying{false};
 #include "lobby_signaling.h"
-static std::string connectionFailure;
+static std::string connectionFailure, sessionError;
+static constexpr int transferConnectMS=30000;
+static int transferEndReason=0;
 static std::atomic<int> selectedRoute{0},networkRTT{-1};
 static std::atomic<double> networkQuality{1};
-static uint16_t keys=0;
-static const uint32_t *mappedInput=nullptr;
+[[maybe_unused]] static uint16_t keys=0;
+[[maybe_unused]] static const uint32_t *mappedInput=nullptr;
+// The private Mac frontend owns the pre-game window. Keep the original
+// automatic start behavior for headless tests and older launchers.
+static std::atomic<bool> lobbyReady{false}, lobbyStarted{false};
+static bool managedLobby=false;
 static std::set<unsigned> pressedKeys;
 static std::mutex connectingMutex;
-static std::string connectingStage="Contacting lobby…", connectingPlayers;
+static std::string connectingStage="Contacting lobby…", connectingPlayers, connectingDetails;
 static void connecting(const char *stage){std::lock_guard<std::mutex> lock(connectingMutex);connectingStage=stage;}
+static NSString *directName(id value,NSString *fallback){
+ if(![value isKindOfClass:NSString.class])return fallback;
+ NSString *clean=[[value componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "];
+ clean=[clean stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+ if(!clean.length)return fallback;return clean.length>48?[clean substringToIndex:48]:clean;
+}
+static void directDetails(){
+ if(!standalone())return;
+ bool hosting=[config[@"standalone_role"] isEqual:@"host"];
+ NSString *code=ns(nx_direct::normalize(str(config[@"connection_key"])));
+ if(code.length==6)code=[NSString stringWithFormat:@"%@-%@",[code substringToIndex:3],[code substringFromIndex:3]];
+ NSString *addresses=hosting?[NSString stringWithFormat:@"Local IP: %@\nPublic IP: %@",config[@"direct_local_address"]?:@"Unavailable",config[@"direct_public_address"]?:@"Unavailable"]:[NSString stringWithFormat:@"Host address: %@",config[@"direct_address"]?:@"Unavailable"];
+ std::lock_guard<std::mutex> lock(connectingMutex);
+ connectingDetails=str([NSString stringWithFormat:@"%@\nUDP port: %@  ·  Game code: %@",addresses,config[@"direct_port"]?:@0,code]);
+}
 static void participants(NSDictionary *room){
+ if(standalone())return;
  NSMutableArray *lines=[NSMutableArray array];
  if([room[@"player_names"] isKindOfClass:NSArray.class]){for(NSDictionary *p in room[@"player_names"]){if([p[@"name"] isKindOfClass:NSString.class])[lines addObject:[NSString stringWithFormat:@"Player %u: %@ — in room",[p[@"slot"] unsignedIntValue]+1,p[@"name"]]];}}
  else for(NSString *key in @[@"host_name",@"guest_name"]){id name=room[key];if([name isKindOfClass:NSString.class] && [name length])[lines addObject:[NSString stringWithFormat:@"%@ — in room",name]];}
@@ -157,11 +231,17 @@ static void participants(NSDictionary *room){
 }
 static std::atomic<bool> closing{false};
 static volatile sig_atomic_t terminationRequested=0;
-static void requestTermination(int){terminationRequested=1;}
+[[maybe_unused]] static void requestTermination(int){terminationRequested=1;}
 static bool closeRequested(){if(terminationRequested)closing=true;return closing.load();}
 static std::atomic<uint16_t> liveInput{0};
 static std::atomic<double> inputDelayMS{0}, inputQueueMS{0}, hostStartOffsetMS{0};
 static std::atomic<double> sessionFPS{0};
+static std::atomic<uint64_t> networkPeriodNS{16639000},networkCoreMaxNS{0},networkReplayMaxNS{0},networkInputMaxNS{0};
+static std::atomic<uint64_t> networkCoreCPUmaxNS{0},networkCoreOffCPUmaxNS{0};
+static uint64_t threadCPUTimeNS(){timespec t{};return clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t)==0?uint64_t(t.tv_sec)*1000000000+uint64_t(t.tv_nsec):0;}
+static std::atomic<uint64_t> networkCaptureMaxNS{0},networkRestoreMaxNS{0},networkStepMaxNS{0},networkHashMaxNS{0};
+static std::atomic<bool> networkFiniteComplete{false};
+static std::atomic<unsigned> networkPacingResets{0},networkFrames{0};
 static AudioRing playback;
 static std::atomic<bool> rollbackPlayer{false};
 static std::atomic<unsigned> saveCompletedFrame{0},resumeFrame{0},resumeTotal{0};
@@ -185,14 +265,13 @@ static void presentFrame(const Bytes &pixels,unsigned width,unsigned height,unsi
  // Each picture and audio block now represents one simulation frame.
  uint64_t offset=pictureSamples?pictureSamples:(sound?sound->audio_frames:0);
  double sample=presentation.timeline.position(frame,end>=offset?end-offset:0);
- double due=presentation.playerTimeline.deadline(frame,CACurrentMediaTime());
+ double due=presentation.playerTimeline.deadline(frame,CACurrentMediaTime(),networkPeriodNS.load()/1e9);
  presentation.pictures.push_back({pixels,width,height,frame,role,sample,due});
  // Include the watcher prebuffer and device presentation latency.
  while(presentation.pictures.size()>32){presentation.pictures.pop_front();++discardedPictures;}
 }
 
-@interface GameView : NSView
-@property NSImage *picture;
+@interface GameView : NXMetalVideoView
 @property unsigned sourceFrame,lastDrawnFrame;
 @property uint64_t drawnFrames;
 @property double firstDraw,lastDraw,maximumDrawGap,maximumPlaybackDrawGap;
@@ -200,7 +279,8 @@ static void presentFrame(const Bytes &pixels,unsigned width,unsigned height,unsi
 @end
 @implementation GameView
 -(BOOL)acceptsFirstResponder{return YES;}
--(void)drawRect:(NSRect)rect{[NSColor.blackColor setFill];NSRectFill(self.bounds);if(_picture){CGFloat scale=MIN(self.bounds.size.width/_picture.size.width,self.bounds.size.height/_picture.size.height);NSSize size=NSMakeSize(_picture.size.width*scale,_picture.size.height*scale);NSRect dst=NSMakeRect((self.bounds.size.width-size.width)/2,(self.bounds.size.height-size.height)/2,size.width,size.height);NSGraphicsContext.currentContext.imageInterpolation=NSImageInterpolationNone;[_picture drawInRect:dst];if(_sourceFrame!=_lastDrawnFrame){double now=std::chrono::duration<double>(Clock::now().time_since_epoch()).count();if(_drawnFrames){double gap=now-_lastDraw;_maximumDrawGap=MAX(_maximumDrawGap,gap);/* The first picture precedes audio prebuffering. */if(_drawnFrames>1){_maximumPlaybackDrawGap=MAX(_maximumPlaybackDrawGap,gap);if(gap>0.050)++_playbackDrawStalls;if(gap>0.025)++_playbackMicrostutters;}}else _firstDraw=now;_lastDraw=now;_lastDrawnFrame=_sourceFrame;++_drawnFrames;}}}
+-(void)didEncodeVideoFrame{if(_sourceFrame!=_lastDrawnFrame){double now=std::chrono::duration<double>(Clock::now().time_since_epoch()).count();if(_drawnFrames){double gap=now-_lastDraw;_maximumDrawGap=MAX(_maximumDrawGap,gap);if(_drawnFrames>1){_maximumPlaybackDrawGap=MAX(_maximumPlaybackDrawGap,gap);if(gap>0.050)++_playbackDrawStalls;if(gap>0.025)++_playbackMicrostutters;}}else _firstDraw=now;_lastDraw=now;_lastDrawnFrame=_sourceFrame;++_drawnFrames;}}
+
 -(void)setKey:(NSEvent*)event down:(BOOL)down{if(mappedInput){if(down)pressedKeys.insert(event.keyCode);else pressedKeys.erase(event.keyCode);return;}const unsigned codes[]={126,125,123,124,7,6,1,0,12,13,36,48};for(unsigned i=0;i<12;i++)if(event.keyCode==codes[i]){if(down)keys|=1<<i;else keys&=~(1<<i);}}
 -(void)keyDown:(NSEvent*)e{[self setKey:e down:YES];}
 -(void)keyUp:(NSEvent*)e{[self setKey:e down:NO];}
@@ -270,14 +350,40 @@ static NSBitmapImageRep *bitmap(const Bytes &pixels,unsigned w,unsigned h){
  auto *destination=b.bitmapData;
  for(unsigned i=0;i<w*h;i++){uint16_t v=pixels[i*2]|(pixels[i*2+1]<<8);destination[i*3]=((v>>11)&31)*255/31;destination[i*3+1]=((v>>5)&63)*255/63;destination[i*3+2]=(v&31)*255/31;}return b;
 }
-struct Peer{unsigned slot=0;bool ready=false,connected=false,authenticated=false,transferringROM=false;size_t romOffset=0;std::string role,key;Clock::time_point born=Clock::now();};
-static ISteamNetworkingSockets *net=nullptr;static HSteamListenSocket listener=0;static HSteamNetConnection server=0,guest=0;static bool host=false,running=false,failed=false;static std::map<HSteamNetConnection,Peer> peers;
-static void connection(SteamNetConnectionStatusChangedCallback_t *e){
- if(e->m_info.m_eState==k_ESteamNetworkingConnectionState_Connecting && host){if(peers.size()>=20){net->CloseConnection(e->m_hConn,0,"capacity",false);return;}peers[e->m_hConn]={};net->AcceptConnection(e->m_hConn);}
- if(e->m_info.m_eState==k_ESteamNetworkingConnectionState_Connected)peers[e->m_hConn].connected=true;
- if(e->m_info.m_eState==k_ESteamNetworkingConnectionState_ClosedByPeer || e->m_info.m_eState==k_ESteamNetworkingConnectionState_ProblemDetectedLocally){fprintf(stderr,"Network connection ended (%d): %s\n",e->m_info.m_eEndReason,e->m_info.m_szEndDebug);if((peers.count(e->m_hConn) && peers.at(e->m_hConn).authenticated && peers.at(e->m_hConn).role=="guest") || (!host && e->m_hConn==server))failed=true;connectionFailure=e->m_info.m_eEndReason==k_ESteamNetConnectionEnd_Misc_P2P_Rendezvous?"Could not establish a connection. Check the lobby and direct/relay service, then try again.":"The other player disconnected or the network connection was lost.";net->CloseConnection(e->m_hConn,0,"closed",false);peers.erase(e->m_hConn);}
+struct Peer{unsigned slot=0;bool ready=false,connected=false,authenticated=false,transferringROM=false;size_t romOffset=0;std::string role,key,name;Clock::time_point born=Clock::now();};
+static ISteamNetworkingSockets *net=nullptr;static HSteamListenSocket listener=0;static HSteamNetConnection server=0,guest=0;static bool host=false,failed=false;static std::atomic<bool> running{false};static std::map<HSteamNetConnection,Peer> peers;
+static void directParticipants(){
+ if(!standalone())return;
+ bool hosting=[config[@"standalone_role"] isEqual:@"host"];
+ NSMutableArray *lines=[NSMutableArray array];
+ [lines addObject:[NSString stringWithFormat:@"%@: %@ — connected",hosting?@"Host":[config[@"standalone_role"] isEqual:@"spectator"]?@"You (spectator)":@"You",directName(config[@"player_name"],hosting?@"Player 1":@"Player 2")]];
+ unsigned admitted=0,watchers=0;
+ for(auto &[c,p]:peers){if(p.authenticated){if(p.role=="spectator"){++watchers;continue;}++admitted;[lines addObject:[NSString stringWithFormat:@"%@: %@ — connected",hosting?@"Player 2":@"Host",p.name.empty()?(hosting?@"Player 2":@"Player 1"):ns(p.name)]];}
+ else [lines addObject:p.connected?@"Player connecting — verifying game and code…":@"Incoming player — establishing connection…"];}
+ if(hosting && config[@"watch_code"])[lines addObject:[NSString stringWithFormat:@"Spectators: %u/%@",watchers,config[@"spectator_limit"]]];
+ if(!admitted)[lines addObject:hosting?@"Player 2 — waiting to connect":@"Host — waiting to connect"];
+ [lines insertObject:[NSString stringWithFormat:@"Players connected: %u/2",[config[@"standalone_role"] isEqual:@"spectator"]?admitted:1+admitted] atIndex:0];
+ std::lock_guard<std::mutex> lock(connectingMutex);connectingPlayers=str([lines componentsJoinedByString:@"\n"]);
 }
-static bool send(HSteamNetConnection c,uint8_t type,const Bytes &payload={},bool reliable=true){Bytes b{type};b.insert(b.end(),payload.begin(),payload.end());return net->SendMessageToConnection(c,b.data(),uint32_t(b.size()),reliable?k_nSteamNetworkingSend_ReliableNoNagle:k_nSteamNetworkingSend_UnreliableNoDelay,nullptr)==k_EResultOK;}
+static void verifyDirectCompatibility(NSDictionary *remote,NSDictionary *local){
+ if(![remote isKindOfClass:NSDictionary.class])throw nx_direct::AdmissionError(nx_direct::Rejection::Invalid);
+ auto same=[&](NSString *field){return local[field] && [remote[field] isEqual:local[field]];};
+ if(!same(@"protocol"))throw nx_direct::AdmissionError(nx_direct::Rejection::Protocol);
+ if(!same(@"rom_sha256"))throw nx_direct::AdmissionError(nx_direct::Rejection::ROM);
+ if(!same(@"profile") || !same(@"runtime_sha256"))throw nx_direct::AdmissionError(nx_direct::Rejection::Core);
+ if(!same(@"initial_state_sha256"))throw nx_direct::AdmissionError(nx_direct::Rejection::InitialState);
+ if(![remote isEqual:local])throw nx_direct::AdmissionError(nx_direct::Rejection::Invalid);
+}
+static nx_direct::GuessLimiter directGuesses;
+static uint64_t directSeconds(){return std::chrono::duration_cast<std::chrono::seconds>(Clock::now().time_since_epoch()).count();}
+static std::string directSource(const SteamNetConnectionInfo_t &info){char ip[128];info.m_addrRemote.ToString(ip,sizeof(ip),false);return ip;}
+static void connection(SteamNetConnectionStatusChangedCallback_t *e){
+ if(e->m_info.m_eState==k_ESteamNetworkingConnectionState_Connecting && host){if(standalone() && !directGuesses.allowed(directSource(e->m_info),directSeconds())){net->CloseConnection(e->m_hConn,int(nx_direct::Rejection::Rate),"direct admission rate limited",false);return;}if(peers.size()>=(standalone()?4+[config[@"spectator_limit"] unsignedIntValue]:20)){net->CloseConnection(e->m_hConn,int(nx_direct::Rejection::Busy),"connection capacity",false);return;}peers[e->m_hConn]={};net->AcceptConnection(e->m_hConn);directParticipants();}
+ if(e->m_info.m_eState==k_ESteamNetworkingConnectionState_Connected){peers[e->m_hConn].connected=true;directParticipants();}
+ if(e->m_info.m_eState==k_ESteamNetworkingConnectionState_ClosedByPeer || e->m_info.m_eState==k_ESteamNetworkingConnectionState_ProblemDetectedLocally){if(!host && e->m_hConn==server)transferEndReason=e->m_info.m_eEndReason;fprintf(stderr,"Network connection ended (%d): %s\n",e->m_info.m_eEndReason,e->m_info.m_szEndDebug);if((peers.count(e->m_hConn) && peers.at(e->m_hConn).authenticated && peers.at(e->m_hConn).role=="guest") || (!host && e->m_hConn==server))failed=true;const char *rejection=nx_direct::rejectionMessage(e->m_info.m_eEndReason);connectionFailure=standalone() && !host && peers.count(e->m_hConn) && !peers.at(e->m_hConn).authenticated?(e->m_info.m_eState==k_ESteamNetworkingConnectionState_ClosedByPeer && rejection?rejection:"Could not connect to the direct host. Keep hosting running and check its address, UDP port and firewall or port forwarding."):e->m_info.m_eEndReason==k_ESteamNetConnectionEnd_Misc_P2P_Rendezvous?"Could not establish a connection. Check the lobby and direct/relay service, then try again.":"The other player disconnected or the network connection was lost.";net->CloseConnection(e->m_hConn,0,"closed",false);peers.erase(e->m_hConn);directParticipants();}
+}
+static bool directFileRoute(HSteamNetConnection c){SteamNetConnectionInfo_t info{};return net->GetConnectionInfo(c,&info) && info.m_eState==k_ESteamNetworkingConnectionState_Connected && !(info.m_nFlags&k_nSteamNetworkConnectionInfoFlags_Relayed);}
+static bool send(HSteamNetConnection c,uint8_t type,const Bytes &payload={},bool reliable=true){if(((type>=20 && type<=23) || type==10 || type==11) && !directFileRoute(c))throw std::runtime_error("File transfers require a direct connection. No file data is sent through a relay. Import your own copy if direct connection is unavailable.");Bytes b{type};b.insert(b.end(),payload.begin(),payload.end());return net->SendMessageToConnection(c,b.data(),uint32_t(b.size()),reliable?k_nSteamNetworkingSend_ReliableNoNagle:k_nSteamNetworkingSend_UnreliableNoDelay,nullptr)==k_EResultOK;}
 static void mustSend(HSteamNetConnection c,uint8_t t,const Bytes &b={}){if(!send(c,t,b))throw std::runtime_error("Player transport queue full");}
 static std::string localAddress(){if(config[@"address"])return str(config[@"address"]);ifaddrs *all=nullptr;getifaddrs(&all);std::string result;for(auto p=all;p;p=p->ifa_next){if(!p->ifa_addr || p->ifa_addr->sa_family!=AF_INET)continue;auto a=(sockaddr_in*)p->ifa_addr;auto n=ntohl(a->sin_addr.s_addr);if((n>>24)==10 || (n>>16)==0xc0a8 || (n>>20)==0xac1){char buf[INET_ADDRSTRLEN];inet_ntop(AF_INET,&a->sin_addr,buf,sizeof(buf));result=buf;break;}}freeifaddrs(all);if(result.empty())result="127.0.0.1";return result;}
 // The lobby never blocks the emulation owner. Only its immutable result crosses
@@ -287,16 +393,17 @@ class LobbyWorker {
  NSDictionary *__strong latest;std::string error;std::thread worker;
 public:
  explicit LobbyWorker(NSDictionary *initial):latest(initial),worker([this]{
-  auto heartbeat=Clock::now()+std::chrono::seconds(15);LobbyRetry retry;auto interval=std::chrono::milliseconds(4000);
+  // During an upload the next room update confirms the guest import.
+  const bool uploading=[config[@"serve_rom"] boolValue];
+  LobbyRetry retry;auto interval=std::chrono::milliseconds(uploading?2000:15000);
   std::unique_lock<std::mutex> lock(mutex);
   while(!wake.wait_for(lock,interval,[this]{return stopping;})){
    lock.unlock();@autoreleasepool{try{
     retry.begin(Clock::now());
     if(!retry.canAttempt(Clock::now()))throw std::runtime_error("Lobby retry deadline exceeded");
     // Renew the lease first when due, even if the previous session read failed.
-    if(Clock::now()>=heartbeat){api(@"heartbeat",@"POST",@{});heartbeat=Clock::now()+std::chrono::seconds(15);}
-    if(!retry.canAttempt(Clock::now()))throw std::runtime_error("Lobby retry deadline exceeded");
-    NSDictionary *result=api(@"session",@"GET");lock.lock();latest=result;retry.succeeded();lobbyRetrying=false;interval=std::chrono::milliseconds(4000);
+    NSDictionary *renewed=api(@"heartbeat",@"POST",@{});
+    NSDictionary *result=renewed[@"play_key"]?renewed:api(@"session",@"GET");lock.lock();latest=result;retry.succeeded();lobbyRetrying=false;interval=std::chrono::milliseconds(uploading?2000:[renewed[@"heartbeat_seconds"] isEqual:@60]?60000:15000);
    }catch(const LobbyHTTPError &e){lock.lock();if(!retry.failed(e.status,Clock::now())){error=e.what();return;}++lobbyTransientRetries;lobbyRetrying=true;interval=retry.delay();}
     catch(const std::exception &e){lock.lock();error=e.what();return;}}
   }
@@ -339,18 +446,21 @@ public:
   {std::lock_guard<std::mutex> lock(mutex);if(latest)++replaced;latest=std::move(job);}wake.notify_one();
  }
 };
+#include "direct_exchange.inc"
 int runSession(){@autoreleasepool{
+ directGuesses=nx_direct::GuessLimiter{};
 
  std::unique_ptr<SignalWorker> signalWorker;std::shared_ptr<SignalMailbox> signals;
  std::unique_ptr<LobbyWorker> lobbyWorker;std::unique_ptr<VideoEncoder> encoder;std::unique_ptr<SaveWriter> saveWriter;
  emu_runtime *core=nullptr;bool launched=false;std::string reportPath;unsigned completed=0,received=0;std::string lastHash,lastVideo;Bytes lastPixels,pendingAudio;std::array<Bytes,SpectatorHistory> audioHistory;unsigned lastW=0,lastH=0;uint64_t receivedAudioSamples=0,audioGaps=0;std::string lastAudio;
  try{
-  for(NSString *key in @[@"endpoint",@"room_id",@"token",@"rom"])if(![config[key] isKindOfClass:NSString.class])throw std::runtime_error("Missing launch setting");
-  validateLobbyOrigin();
+  for(NSString *key in (standalone()?@[@"rom"]:@[@"endpoint",@"room_id",@"token",@"rom"]))if(![config[key] isKindOfClass:NSString.class])throw std::runtime_error("Missing launch setting");
+  if(!standalone())validateLobbyOrigin();
+  networkFiniteComplete=false;networkCaptureMaxNS=0;networkRestoreMaxNS=0;networkStepMaxNS=0;networkHashMaxNS=0;networkCoreCPUmaxNS=0;networkCoreOffCPUmaxNS=0;networkPeriodNS=16639000;networkCoreMaxNS=0;networkReplayMaxNS=0;networkInputMaxNS=0;networkPacingResets=0;networkFrames=0;
   reportPath=str(config[@"report"]);bool headless=[config[@"headless"] boolValue];bool serveROM=[config[@"serve_rom"] boolValue];unsigned maxFrames=[config[@"frames"] unsignedIntValue];
   NSURLSessionConfiguration *hc=NSURLSessionConfiguration.ephemeralSessionConfiguration;hc.URLCache=nil;hc.HTTPCookieStorage=nil;hc.URLCredentialStorage=nil;
-  http=[NSURLSession sessionWithConfiguration:hc delegate:[NoRedirect new] delegateQueue:nil];
-  NSDictionary *admission=api(@"session",@"GET");participants(admission[@"room"]);connecting("Verifying game and saved session…");std::string role=str(admission[@"room"][@"role"]);host=role=="host";if(serveROM && (!host || !headless))throw std::runtime_error("ROM serving requires a headless host");bool watcher=role=="spectator";playback.setWatcher(watcher);
+  if(!standalone())http=[NSURLSession sessionWithConfiguration:hc delegate:[NoRedirect new] delegateQueue:nil];
+  NSDictionary *admission=api(@"session",@"GET");participants(admission[@"room"]);connecting("Verifying game and saved session…");std::string role=str(admission[@"room"][@"role"]);host=role=="host";directDetails();directParticipants();if(serveROM && (!host || !headless))throw std::runtime_error("ROM serving requires a headless host");bool watcher=role=="spectator";playback.setWatcher(watcher);
   bool useRollback=!config[@"rollback"] || [config[@"rollback"] boolValue];rollbackPlayer=useRollback && !watcher;if(rollbackPlayer)playback.setRollbackPlayer();
   unsigned playerCount=[admission[@"room"][@"capacity"] unsignedIntValue];if(!playerCount)playerCount=2;
   unsigned localPlayer=host?0:watcher?0:admission[@"room"][@"player_slot"]?[admission[@"room"][@"player_slot"] unsignedIntValue]:1;
@@ -363,15 +473,15 @@ int runSession(){@autoreleasepool{
   Bytes rom=readFile(str(config[@"rom"]));check(emu_create(EMU_RUNTIME_ABI,rom.data(),uint32_t(rom.size()),&core));uint32_t stateSize;check(emu_state_size(core,&stateSize));Bytes state(stateSize);
   auto stateHash=[&](){check(emu_state_copy(core,state.data(),stateSize));return hash(state);};
   Dl_info loaded{};if(!dladdr((void*)emu_create,&loaded))throw std::runtime_error("Runtime not loaded");
-  NSDictionary *compat=@{@"protocol":@1,@"profile":ns(emu_runtime_profile()),@"rom_sha256":ns(hash(rom)),@"runtime_sha256":ns(hash(readFile(loaded.dli_fname))),@"initial_state_sha256":ns(stateHash())};
-  if(![compat isEqual:admission[@"room"][@"compatibility"]])throw std::runtime_error("Game or runtime changed since joining the lobby");
+  NSDictionary *compat=@{@"protocol":@1,@"profile":ns(emu_runtime_profile()),@"rom_sha256":ns(hash(rom)),@"runtime_sha256":ns(nxRuntime.compatibility ? std::string(nxRuntime.compatibility()) : hash(readFile(loaded.dli_fname))),@"initial_state_sha256":ns(stateHash())};
+  if(standalone())verifyDirectCompatibility(admission[@"room"][@"compatibility"],compat);else if(![compat isEqual:admission[@"room"][@"compatibility"]])throw std::runtime_error("Game or runtime changed since joining the lobby");
   SaveIdentity saveIdentity{str(compat[@"profile"]),saveDigestFromHex(str(compat[@"rom_sha256"])),saveDigestFromHex(str(compat[@"runtime_sha256"])),saveDigestFromHex(str(compat[@"initial_state_sha256"]))};
   SaveJournal journal;journal.players=playerCount;journal.identity=saveIdentity;Bytes resumeBytes;SaveTransfer resumeTransfer;
   bool replayActive=false,replayDone=true,readySent=false,guestReady=false,saveRecording=true;
   unsigned baseFrame=0,replayed=0,runIndex=0,runOffset=0;std::string resumeHash=str(compat[@"initial_state_sha256"]);
   auto preparationStarted=Clock::now();
   if(config[@"resume_path"]){if(!host || !useRollback || ![config[@"resume_path"] isKindOfClass:NSString.class])throw std::runtime_error("Only a rollback host can load a saved game");
-   resumeBytes=readMultiplayerSave(str(config[@"resume_path"]));journal=SaveJournal::decode(resumeBytes,saveIdentity);if(journal.players!=playerCount)throw std::runtime_error("Saved player count differs");baseFrame=journal.frames();resumeTotal=baseFrame;replayActive=true;replayDone=false;
+   resumeBytes=readMultiplayerSave(str(config[@"resume_path"]));journal=SaveJournal::decode(resumeBytes,saveIdentity,SaveLoadPolicy::VerifyReplay);if(journal.players!=playerCount)throw std::runtime_error("Saved player count differs");baseFrame=journal.frames();resumeTotal=baseFrame;replayActive=true;replayDone=false;
   }
   if(host && config[@"autosave_path"]){if(!useRollback || ![config[@"autosave_path"] isKindOfClass:NSString.class])throw std::runtime_error("Invalid multiplayer save destination");saveWriter=std::make_unique<SaveWriter>(str(config[@"autosave_path"]));}
   Bytes saveCheckpoint=state;unsigned saveCheckpointFrame=0;
@@ -398,39 +508,58 @@ int runSession(){@autoreleasepool{
   SteamNetworkingConfigValue_t opt[8];opt[0].SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,(void*)&connection);opt[1].SetInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth,2);opt[2].SetInt32(k_ESteamNetworkingConfig_SendBufferSize,1024*1024);opt[3].SetInt32(k_ESteamNetworkingConfig_RecvBufferSize,2*1024*1024);opt[4].SetInt32(k_ESteamNetworkingConfig_RecvBufferMessages,256);opt[5].SetInt32(k_ESteamNetworkingConfig_RecvMaxMessageSize,300000);opt[6].SetInt32(k_ESteamNetworkingConfig_TimeoutConnected,5000);
   // Multiple ICE handshakes share the room signaling channel. Give setup
   // enough time without extending the gameplay disconnect deadline.
-  opt[7].SetInt32(k_ESteamNetworkingConfig_TimeoutInitial,multitap?45000:10000);
-  bool requestICE=config[@"connection"]!=nil;
-  std::string preference=config[@"connection"]?str(config[@"connection"]):"automatic";
+  opt[7].SetInt32(k_ESteamNetworkingConfig_TimeoutInitial,multitap?45000:serveROM?transferConnectMS:10000);
+  bool requestICE=!standalone() && config[@"connection"]!=nil;
+  std::string preference=serveROM?"direct":config[@"connection"]?str(config[@"connection"]):"automatic";
   if(preference!="automatic" && preference!="direct" && preference!="relay")throw std::runtime_error("Invalid connection preference");
   if(headless && config[@"test_network"]){
-   NSDictionary *test=config[@"test_network"];double lag=[test[@"lag_ms"] doubleValue],loss=[test[@"loss_percent"] doubleValue];
-   if(lag<0 || lag>250 || loss<0 || loss>10)throw std::runtime_error("Invalid network test settings");
+   NSDictionary *test=config[@"test_network"];double lag=[test[@"lag_ms"] doubleValue],loss=[test[@"loss_percent"] doubleValue],jitter=[test[@"jitter_ms"] doubleValue],maximum=[test[@"jitter_max_ms"] doubleValue];
+   if(!std::isfinite(lag) || !std::isfinite(loss) || !std::isfinite(jitter) || !std::isfinite(maximum) || lag<0 || lag>250 || loss<0 || loss>10 || jitter<0 || jitter>50 || maximum<jitter || maximum>100)throw std::runtime_error("Invalid network test settings");
    SteamNetworkingUtils()->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketLag_Send,int(lag));
    SteamNetworkingUtils()->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketLoss_Send,float(loss));
+   if([test[@"both_directions"] boolValue]){SteamNetworkingUtils()->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketLag_Recv,int(lag));SteamNetworkingUtils()->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketLoss_Recv,float(loss));}
+   SteamNetworkingUtils()->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketJitter_Send_Avg,float(jitter));SteamNetworkingUtils()->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketJitter_Send_Max,float(maximum));SteamNetworkingUtils()->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketJitter_Send_Pct,100);
+   if([test[@"both_directions"] boolValue]){SteamNetworkingUtils()->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketJitter_Recv_Avg,float(jitter));SteamNetworkingUtils()->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketJitter_Recv_Max,float(maximum));SteamNetworkingUtils()->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketJitter_Recv_Pct,100);}
   }
   if(host && requestICE){api(@"launch",@"POST",@{@"transport":@"ice",@"route":ns(preference),@"delay":config[@"delay"]?:@3,@"purpose":serveROM?@"rom-transfer":@"game"});launched=true;}
   if(host && !requestICE){SteamNetworkingIPAddr address;address.Clear();
+   if(standalone()){
+    // Reply from the same interface whose address is shared with the guest.
+    // Wildcard UDP on a Mac with Ethernet and Wi-Fi on the same subnet can
+    // send replies from the other address, which GNS correctly rejects.
+    if([config[@"direct_local_address"] isKindOfClass:NSString.class]){
+     SteamNetworkingIPAddr local;local.Clear();
+     if(local.ParseString([config[@"direct_local_address"] UTF8String]) && !local.IsIPv6AllZeros())address=local;
+    }
+    address.m_port=[config[@"direct_port"] unsignedIntValue];listener=net->CreateListenSocketIP(address,8,opt);
+    if(!listener || !net->GetListenSocketAddress(listener,&address))throw std::runtime_error("Cannot bind the Direct Connect UDP port. Choose another port or close the previous host.");
+    connecting(("Listening on UDP port "+std::to_string(address.m_port)+" — waiting for your friend…").c_str());
+   }else{
    // Bind the advertised interface: wildcard replies can use a different LAN
    // address on a multi-homed Mac and are then rejected by the remote peer.
    std::string advertised=localAddress();if(!address.ParseString(advertised.c_str()))throw std::runtime_error("Invalid local game address");
-   for(int attempt=0;attempt<8 && !listener;attempt++){address.m_port=49152+arc4random_uniform(16384);listener=net->CreateListenSocketIP(address,8,opt);}if(!listener || !net->GetListenSocketAddress(listener,&address))throw std::runtime_error("Cannot listen for players");api(@"launch",@"POST",@{@"address":ns(advertised),@"port":@(address.m_port),@"delay":config[@"delay"]?:@3});launched=true;}
+   for(int attempt=0;attempt<8 && !listener;attempt++){address.m_port=49152+arc4random_uniform(16384);listener=net->CreateListenSocketIP(address,8,opt);}if(!listener || !net->GetListenSocketAddress(listener,&address))throw std::runtime_error("Cannot listen for players");api(@"launch",@"POST",@{@"address":ns(advertised),@"port":@(address.m_port),@"delay":config[@"delay"]?:@3});launched=true;}}
   // Waiting for the host is still an active membership. Renew before waiting
   // and every 15 seconds; otherwise a late start races the 60-second lease.
   // One session poll/second also stays below the lobby request budget.
   api(@"heartbeat",@"POST",@{});
   auto waitStart=Clock::now(),waitHeartbeat=waitStart+std::chrono::seconds(15);NSDictionary *session=nil;
-  connecting("Waiting for the host to start…");
+  if(!standalone())connecting("Waiting for the host to start…");
   while(!(session=admission[@"session"]) || session==(id)NSNull.null){
    if(closeRequested())throw std::runtime_error("Game window closed while waiting for host");
    if(Clock::now()-waitStart>std::chrono::minutes(10))throw std::runtime_error("Host has not started this game");
    if(Clock::now()>=waitHeartbeat){api(@"heartbeat",@"POST",@{});waitHeartbeat=Clock::now()+std::chrono::seconds(15);}
    std::this_thread::sleep_for(std::chrono::seconds(1));admission=api(@"session",@"GET");
   }
+  NSDictionary *watch=admission[@"watch"];
+  auto watchRequest=[&](NSDictionary *request){
+   return standalone() && host && watch[@"key"] && [request[@"key"] isEqual:watch[@"key"]] && [request[@"session"] isEqual:watch[@"session"]];
+  };
   std::string sessionID=str(session[@"id"]),playKey=str(admission[@"play_key"]),hostKey=str(admission[@"host_key"]);unsigned delay=[session[@"delay"] unsignedIntValue];Lockstep schedule(delay);inputDelayMS=useRollback?0:delay*16.639;
   std::map<unsigned,Clock::time_point> inputSampleTimes;
   bool ice=[session[@"transport"] isEqual:@"ice"];
   if(ice){
-   std::string route=str(session[@"route"]);if(preference=="direct" && route=="relay")throw std::runtime_error("This room requires relay; select Automatic or Relay only");if(preference=="relay")route="relay";else if(preference=="direct" && route!="relay")route="direct";
+   std::string route=str(session[@"route"]);if(serveROM)route="direct";if(preference=="direct" && route=="relay")throw std::runtime_error("This room requires relay; select Automatic or Relay only");if(preference=="relay")route="relay";else if(preference=="direct" && route!="relay")route="direct";
    NSDictionary *settings=connectionSettings(admission,route!="direct",route=="relay");NSArray *stun=settings[@"stun_servers"],*turn=settings[@"turn_servers"];
    if(route=="relay" && !turn.count)throw std::runtime_error("Relay service is not configured for this lobby");
    auto utils=SteamNetworkingUtils();
@@ -451,10 +580,10 @@ int runSession(){@autoreleasepool{
    else{SteamNetworkingIdentity remote;remote.Clear();if(!remote.ParseString([admission[@"host_identity"] UTF8String]))throw std::runtime_error("Invalid host identity");server=net->ConnectP2PCustomSignaling(new LobbySignaler(signals,str(admission[@"host_identity"])),&remote,0,8,opt);if(!server)throw std::runtime_error("Cannot start ICE connection");peers[server]={};}
   }else if(!host){
    if(preference=="relay")throw std::runtime_error("This room uses LAN transport; relay-only cannot join");
-   SteamNetworkingIPAddr address;address.Clear();std::string endpoint=str(session[@"address"])+":"+std::to_string([session[@"port"] unsignedIntValue]);if(!address.ParseString(endpoint.c_str()))throw std::runtime_error("Invalid host address");server=net->ConnectByIPAddress(address,8,opt);if(!server)throw std::runtime_error("Cannot connect to host");peers[server]={};
+   SteamNetworkingIPAddr address;address.Clear();std::string endpoint=str(session[@"address"])+":"+std::to_string([session[@"port"] unsignedIntValue]);if(standalone()?!parseDirectAddress(address,str(config[@"direct_address"]),[config[@"direct_port"] unsignedIntValue]):!address.ParseString(endpoint.c_str()))throw std::runtime_error("Invalid host address or hostname");server=net->ConnectByIPAddress(address,8,opt);if(!server)throw std::runtime_error("Cannot connect to host");peers[server]={};
   }
-  connecting("Establishing player connection…");
-  lobbyWorker=std::make_unique<LobbyWorker>(admission);
+  if(!standalone() || !host)connecting("Establishing player connection…");
+  if(!standalone())lobbyWorker=std::make_unique<LobbyWorker>(admission);
   if(host)encoder=std::make_unique<VideoEncoder>();
   std::ofstream traceLog;if(!reportPath.empty())traceLog.open(reportPath+".hashes");
   std::vector<SaveInputs> trace;if(config[@"trace"]){std::ifstream f(str(config[@"trace"]));unsigned n,a;while(f>>n){SaveInputs pads{};if(n!=trace.size()+1)throw std::runtime_error("Invalid test frame");for(unsigned p=0;p<playerCount;++p){if(!(f>>a) || a>4095)throw std::runtime_error("Invalid test input");pads[p]=a;}trace.push_back(pads);}}
@@ -467,10 +596,10 @@ int runSession(){@autoreleasepool{
    }if(localHashes.size()>10 || multiHashes.size()>10)throw std::runtime_error("Player state verification timed out");return;}
    for(auto it=remoteHashes.begin();it!=remoteHashes.end();){auto own=localHashes.find(it->first);if(own==localHashes.end()){++it;continue;}if(own->second!=it->second)throw std::runtime_error("State mismatch at frame "+std::to_string(it->first));localHashes.erase(own);it=remoteHashes.erase(it);}if(localHashes.size()>10 || remoteHashes.size()>10)throw std::runtime_error("State verification timed out");};
   emu_frame rollbackOutput{};RollbackAudio correctedAudio;std::vector<int16_t> audible;
-  auto checkpoint=[&](unsigned f,const Bytes &snapshot){if(host && saveRecording && saveWriter){saveCheckpoint=snapshot;saveCheckpointFrame=baseFrame+f;journal.finalState=saveDigest(snapshot);saveWriter->submit(journal);}lastHash=hash(snapshot);localHashes[f]=lastHash;Bytes b;append(b,f,4);b.insert(b.end(),lastHash.begin(),lastHash.end());sendPlayers(4,b);compare();if(traceLog)traceLog<<f<<" state "<<lastHash<<"\n";};
-  Rollback rollback(playerCount,localPlayer,[&](){Bytes saved(stateSize);check(emu_state_copy(core,saved.data(),stateSize));return saved;},
-   [&](const Bytes &saved){check(emu_state_restore(core,saved.data(),uint32_t(saved.size())));correctedAudio.corrected();},
-   [&](unsigned,const SaveInputs &pads,bool replay){emu_frame output{};check(stepPlayers(pads,&output));if(!replay)rollbackOutput=output;},checkpoint,
+  auto checkpoint=[&](unsigned f,const Bytes &snapshot){if(host && saveRecording && saveWriter){saveCheckpoint=snapshot;saveCheckpointFrame=baseFrame+f;journal.finalState=saveDigest(snapshot);saveWriter->submit(journal);}auto hashBegin=Clock::now();lastHash=hash(snapshot);networkHashMaxNS=std::max(networkHashMaxNS.load(),uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-hashBegin).count()));localHashes[f]=lastHash;Bytes b;append(b,f,4);b.insert(b.end(),lastHash.begin(),lastHash.end());sendPlayers(4,b);compare();if(traceLog)traceLog<<f<<" state "<<lastHash<<"\n";};
+  Rollback rollback(playerCount,localPlayer,[&](){auto begin=Clock::now();Bytes saved(stateSize);check(emu_state_copy(core,saved.data(),stateSize));networkCaptureMaxNS=std::max(networkCaptureMaxNS.load(),uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-begin).count()));return saved;},
+   [&](const Bytes &saved){auto begin=Clock::now();check(emu_state_restore(core,saved.data(),uint32_t(saved.size())));networkRestoreMaxNS=std::max(networkRestoreMaxNS.load(),uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-begin).count()));correctedAudio.corrected();},
+   [&](unsigned,const SaveInputs &pads,bool replay){auto begin=Clock::now();emu_frame output{};check(replay && nxRuntime.stepReplay ? nxRuntime.stepReplay(core,pads.data(),playerCount,&output) : stepPlayers(pads,&output));networkStepMaxNS=std::max(networkStepMaxNS.load(),uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-begin).count()));if(!replay)rollbackOutput=output;},checkpoint,
    [&](unsigned f,const SaveInputs &pads){if(host && saveRecording){try{journal.append(baseFrame+f,pads);}catch(const std::exception &e){saveRecording=false;std::lock_guard<std::mutex> lock(saveStatusMutex);saveError=e.what();}}});
   InputTransport inputTransport;uint64_t inputPackets=0,inputSendDrops=0;auto lastInputSend=Clock::time_point{};
   auto sendInputs=[&](){if(!send(host?guest:server,3,inputTransport.packet(),false))++inputSendDrops;++inputPackets;lastInputSend=Clock::now();};
@@ -491,7 +620,7 @@ int runSession(){@autoreleasepool{
     // Their destructors join only after the final GNS/ACK drain loop exits.
     if(signalWorker)signalWorker->stop();if(lobbyWorker)lobbyWorker->stop();}
    else{endWait=Clock::time_point{};
-    admission=lobbyWorker->read();participants(admission[@"room"]);
+    if(lobbyWorker)admission=lobbyWorker->read();participants(admission[@"room"]);
     if(serveROM && [admission[@"room"][@"rom_request"][@"status"] isEqual:@"received"])break;
     if(serveROM && Clock::now()-preparationStarted>std::chrono::seconds(180))throw std::runtime_error("ROM transfer timed out before import completed");
     if(admission[@"session"]==(id)NSNull.null || ![admission[@"session"][@"id"] isEqual:ns(sessionID)])throw std::runtime_error("Host ended the game");
@@ -499,19 +628,31 @@ int runSession(){@autoreleasepool{
    }
    net->RunCallbacks();std::vector<HSteamNetConnection> connections;for(auto &[c,p]:peers)connections.push_back(c);
    for(auto c:connections){auto it=peers.find(c);if(it==peers.end())continue;Peer &peer=it->second;
-    if(host && peer.authenticated){bool allowed=false;for(NSDictionary *p in admission[@"peers"])if(str(p[@"key"])==peer.key && str(p[@"role"])==peer.role)allowed=true;if(!allowed){if(peer.role=="guest")throw std::runtime_error("Player membership expired");net->CloseConnection(c,0,"membership ended",false);peers.erase(c);continue;}}
-    if(!peer.authenticated && now-peer.born>std::chrono::seconds(peer.transferringROM?180:(ice?(multitap?60:30):10))){if(!host)throw std::runtime_error("Handshake timed out");net->CloseConnection(c,0,"timeout",false);peers.erase(c);continue;}
+    if(host && peer.authenticated){bool allowed=standalone() && peer.role=="spectator" && watch[@"key"] && peer.key==str(watch[@"key"]);for(NSDictionary *p in admission[@"peers"])if(str(p[@"key"])==peer.key && str(p[@"role"])==peer.role)allowed=true;if(!allowed){if(peer.role=="guest")throw std::runtime_error("Player membership expired");net->CloseConnection(c,0,"membership ended",false);peers.erase(c);continue;}}
+    if(!peer.authenticated && now-peer.born>std::chrono::seconds(peer.transferringROM?180:(ice?(multitap || serveROM?60:30):10))){if(!host)throw std::runtime_error("Handshake timed out");net->CloseConnection(c,0,"timeout",false);peers.erase(c);continue;}
     for(int m=0;m<64;m++){SteamNetworkingMessage_t *msg=nullptr;int count=net->ReceiveMessagesOnConnection(c,&msg,1);if(count<0)break;if(!count)break;Bytes b((uint8_t*)msg->m_pData,(uint8_t*)msg->m_pData+msg->m_cbSize);msg->Release();
      try{
       if(b.empty() || b.size()>300000)throw std::runtime_error("Invalid packet size");unsigned type=b[0];Bytes payload(b.begin()+1,b.end());
+      if(host && standalone() && !peer.authenticated && type==30) {
+       NSDictionary *request=object(payload);
+       bool viewing=watchRequest(request);
+       if(!viewing && (![request[@"key"] isEqual:admission[@"play_key"]] || ![request[@"session"] isEqual:ns(sessionID)])){
+        SteamNetConnectionInfo_t info{};net->GetConnectionInfo(c,&info);directGuesses.failed(directSource(info),directSeconds());throw nx_direct::AdmissionError(nx_direct::Rejection::Code);
+       }
+       if(![request[@"stream_version"] isEqual:@8])throw nx_direct::AdmissionError(nx_direct::Rejection::Protocol);
+       if(!viewing && (running || guest))throw nx_direct::AdmissionError(nx_direct::Rejection::Busy);
+       NSString *art=[config[@"game_artwork"] isKindOfClass:NSString.class] && [config[@"game_artwork"] length]<=49152?config[@"game_artwork"]:@"";
+       mustSend(c,31,json(@{@"spectator":@(viewing),@"key":viewing?watch[@"host"]:ns(hostKey),@"session":viewing?watch[@"session"]:ns(sessionID),@"compatibility":compat,@"game":directName(config[@"game_name"],@"Host game"),@"system":config[@"system_identifier"]?:@"openemu.system.snes",@"bytes":@(rom.size()),@"allow_downloads":@(!viewing && [config[@"allow_rom_transfer"] boolValue]),@"artwork":art}));continue;
+      }
       if(host && (type==20 || type==22)) {
+       if(!directFileRoute(c))throw std::runtime_error("File transfers require a direct peer connection");
        if(running || ![config[@"allow_rom_transfer"] isEqual:@YES]) {
         mustSend(c,24,json(@{@"error":@"The host has not allowed ROM sharing, or gameplay has already started."}));continue;
        }
        auto allowedPlayer=[&](const std::string &key){for(NSDictionary *p in admission[@"peers"])if(str(p[@"key"])==key && [p[@"role"] isEqual:@"guest"] && (!multitap || ([admission[@"room"][@"rom_request"][@"status"] isEqual:@"approved"] && [admission[@"room"][@"rom_request"][@"slot"] unsignedIntValue]==[p[@"slot"] unsignedIntValue])))return true;return false;};
        if(type==20){
         NSDictionary *h=object(payload);if(![h[@"key"] isKindOfClass:NSString.class] || [h[@"key"] length]>256)throw std::runtime_error("Invalid ROM request key");std::string key=str(h[@"key"]);
-        if(peer.authenticated || peer.transferringROM || ![h[@"session"] isEqual:ns(sessionID)] || ![h[@"compatibility"] isEqual:compat] || !allowedPlayer(key) || romDownloads.count(key))throw std::runtime_error("ROM transfer not authorized");
+        if(peer.authenticated || peer.transferringROM || ![h[@"session"] isEqual:ns(sessionID)] || ![h[@"compatibility"] isEqual:compat] || !allowedPlayer(key) || (!standalone() && romDownloads.count(key)))throw std::runtime_error("ROM transfer not authorized");
         if(rom.empty() || rom.size()>SaveJournal::MaxBytes)throw std::runtime_error("ROM transfer size exceeded");
         romDownloads.insert(key);peer.key=key;peer.transferringROM=true;
         mustSend(c,21,json(@{@"key":ns(hostKey),@"session":ns(sessionID),@"sha256":compat[@"rom_sha256"],@"bytes":@(rom.size())}));
@@ -526,19 +667,32 @@ int runSession(){@autoreleasepool{
       }
       if(serveROM)throw std::runtime_error("ROM transfer is in progress; wait for the host to Start Game");
       if(peer.transferringROM)throw std::runtime_error("ROM transfer must finish before gameplay reconnects");
-      if(type==1 && host && !peer.authenticated){NSDictionary *h=object(payload);if(![h[@"stream_version"] isEqual:@8] || ![h[@"session"] isEqual:ns(sessionID)] || ![h[@"compatibility"] isEqual:compat])throw std::runtime_error("Incompatible peer");std::string key=str(h[@"key"]),claimed=str(h[@"role"]);if(claimed=="guest" && ![h[@"netcode"] isEqual:multitap?@"rollback-mp-v1":useRollback?@"rollback-v3":@"delay-v2"])throw std::runtime_error("Player netcode differs; update both Macs");bool allowed=false;for(NSDictionary *p in admission[@"peers"])if(str(p[@"key"])==key && str(p[@"role"])==claimed){allowed=true;peer.slot=p[@"slot"]?[p[@"slot"] unsignedIntValue]:1;}
-       if(!allowed || (claimed!="guest" && claimed!="spectator"))throw std::runtime_error("Unadmitted peer");for(auto &[other,p]:peers)if(other!=c && p.authenticated && p.key==key)throw std::runtime_error("Duplicate peer");
-       if(claimed=="guest" && (running || peer.slot==0 || peer.slot>=playerCount || (!multitap && guest)))throw std::runtime_error("Player slot occupied");peer.key=key;peer.role=claimed;peer.authenticated=true;connecting("Player connected — synchronizing game…");if(claimed=="guest"){for(auto &[other,p]:peers)if(other!=c && p.authenticated && p.role=="guest" && p.slot==peer.slot)throw std::runtime_error("Duplicate player slot");if(!guest)guest=c;}
+      if(type==1 && host && !peer.authenticated){NSDictionary *h=object(payload);
+       bool viewing=watchRequest(h) && [h[@"role"] isEqual:@"spectator"];
+       if(standalone() && !viewing && (![h[@"session"] isEqual:ns(sessionID)] || ![h[@"key"] isEqual:admission[@"play_key"]])){SteamNetConnectionInfo_t info{};net->GetConnectionInfo(c,&info);directGuesses.failed(directSource(info),directSeconds());throw nx_direct::AdmissionError(nx_direct::Rejection::Code);}if(standalone()){if(![h[@"stream_version"] isEqual:@8])throw nx_direct::AdmissionError(nx_direct::Rejection::Protocol);verifyDirectCompatibility(h[@"compatibility"],compat);}else if(![h[@"stream_version"] isEqual:@8] || ![h[@"session"] isEqual:ns(sessionID)] || ![h[@"compatibility"] isEqual:compat])throw std::runtime_error("Incompatible peer");std::string key=str(h[@"key"]),claimed=str(h[@"role"]);if(claimed=="guest" && ![h[@"netcode"] isEqual:multitap?@"rollback-mp-v1":useRollback?@"rollback-v3":@"delay-v2"])throw nx_direct::AdmissionError(nx_direct::Rejection::Netcode);bool allowed=false;for(NSDictionary *p in admission[@"peers"])if(str(p[@"key"])==key && str(p[@"role"])==claimed){allowed=true;peer.slot=p[@"slot"]?[p[@"slot"] unsignedIntValue]:1;}
+       if(viewing){
+        unsigned watching=0;
+        for(auto &[other,p]:peers)if(p.authenticated && p.role=="spectator")++watching;
+        if(watching>=[watch[@"limit"] unsignedIntValue])throw nx_direct::AdmissionError(nx_direct::Rejection::WatchFull);
+        allowed=true;
+       }
+       if(!allowed || (claimed!="guest" && claimed!="spectator"))throw std::runtime_error("Unadmitted peer");for(auto &[other,p]:peers)if(!viewing && other!=c && p.authenticated && p.key==key)throw std::runtime_error("Duplicate peer");
+       if(claimed=="guest" && (running || peer.slot==0 || peer.slot>=playerCount || (!multitap && guest)))throw nx_direct::AdmissionError(nx_direct::Rejection::Busy);peer.key=key;peer.role=claimed;peer.authenticated=true;peer.name=str(directName(h[@"player_name"],host?@"Player 2":@"Player 1"));directParticipants();if(!viewing)connecting("Player connected — synchronizing game…");if(claimed=="guest"){for(auto &[other,p]:peers)if(other!=c && p.authenticated && p.role=="guest" && p.slot==peer.slot)throw std::runtime_error("Duplicate player slot");if(!guest)guest=c;}
        // GNS defaults to 256 KiB/s; compressed LAN video plus stereo PCM
        // exceeds that. Current PCM plus twelve history blocks uses about 28 KiB/frame.
        // 4 MiB/s permits about 68 KiB/frame at 60 Hz, leaving video/packet headroom.
        // Keep the 256 KiB queue bound so a slow watcher cannot accumulate latency.
        // Player connections retain their independent input/control budget.
        if(claimed=="spectator"){SteamNetworkingUtils()->SetConnectionConfigValueInt32(c,k_ESteamNetworkingConfig_SendRateMin,4*1024*1024);SteamNetworkingUtils()->SetConnectionConfigValueInt32(c,k_ESteamNetworkingConfig_SendRateMax,4*1024*1024);}
-       mustSend(c,2,json(@{@"key":ns(hostKey),@"session":ns(sessionID),@"compatibility":compat,@"stream_version":@8,@"netcode":multitap?@"rollback-mp-v1":useRollback?@"rollback-v3":@"delay-v2",@"resume_bytes":@(resumeBytes.size()),@"resume_frames":@(baseFrame),@"resume_sha256":resumeBytes.empty()?@"":ns(saveDigestHex(saveDigest(resumeBytes)))}));continue;
+       if(h[@"preferred_period_ns"] && ![h[@"preferred_period_ns"] isKindOfClass:NSNumber.class])throw std::runtime_error("Invalid requested session cadence");
+       if(claimed=="guest" && useRollback){uint64_t native=uint64_t(emu_frame_duration_us(core))*1000;auto period=chooseSessionPeriod(native,[config[@"display_period_ns"] unsignedLongLongValue],[h[@"preferred_period_ns"] unsignedLongLongValue],[h[@"pacing_v1"] isEqual:@YES],playerCount);networkPeriodNS=period;playback.setClockRate(double(native)/period);}
+       mustSend(c,2,json(@{@"player_name":directName(config[@"player_name"],@"Player 1"),@"period_ns":@(networkPeriodNS.load()),@"key":viewing?watch[@"host"]:ns(hostKey),@"session":viewing?watch[@"session"]:ns(sessionID),@"compatibility":compat,@"stream_version":@8,@"netcode":multitap?@"rollback-mp-v1":useRollback?@"rollback-v3":@"delay-v2",@"resume_bytes":@(resumeBytes.size()),@"resume_frames":@(baseFrame),@"resume_sha256":resumeBytes.empty()?@"":ns(saveDigestHex(saveDigest(resumeBytes)))}));continue;
       }
-      if(type==2 && !host && !peer.authenticated){NSDictionary *h=object(payload);if(![h[@"stream_version"] isEqual:@8] || ![h[@"key"] isEqual:ns(hostKey)] || ![h[@"session"] isEqual:ns(sessionID)] || ![h[@"compatibility"] isEqual:compat])throw std::runtime_error("Host verification failed");if(!watcher && ![h[@"netcode"] isEqual:multitap?@"rollback-mp-v1":useRollback?@"rollback-v3":@"delay-v2"])throw std::runtime_error("Player netcode differs; update both Macs");peer.authenticated=true;connecting("Player connected — synchronizing game…");
+      if(type==2 && !host && !peer.authenticated){NSDictionary *h=object(payload);if(![h[@"stream_version"] isEqual:@8] || ![h[@"key"] isEqual:ns(hostKey)] || ![h[@"session"] isEqual:ns(sessionID)] || ![h[@"compatibility"] isEqual:compat])throw std::runtime_error("Host verification failed");if(!watcher && ![h[@"netcode"] isEqual:multitap?@"rollback-mp-v1":useRollback?@"rollback-v3":@"delay-v2"])throw nx_direct::AdmissionError(nx_direct::Rejection::Netcode);peer.authenticated=true;peer.name=str(directName(h[@"player_name"],host?@"Player 2":@"Player 1"));directParticipants();connecting("Player connected — synchronizing game…");
        if(!watcher){
+        if(h[@"period_ns"] && ![h[@"period_ns"] isKindOfClass:NSNumber.class])throw std::runtime_error("Invalid negotiated session cadence");
+        uint64_t native=uint64_t(emu_frame_duration_us(core))*1000,period=h[@"period_ns"]?[h[@"period_ns"] unsignedLongLongValue]:native;
+        if(!validSessionPeriod(native,period) || (multitap && period!=native))throw std::runtime_error("Invalid negotiated session cadence");networkPeriodNS=period;playback.setClockRate(double(native)/period);
         if(![h[@"resume_bytes"] isKindOfClass:NSNumber.class] || ![h[@"resume_frames"] isKindOfClass:NSNumber.class] || ![h[@"resume_sha256"] isKindOfClass:NSString.class])throw std::runtime_error("Invalid saved-game offer");
         auto count=[h[@"resume_bytes"] unsignedLongLongValue],frames=[h[@"resume_frames"] unsignedLongLongValue];
         if(count>SaveJournal::MaxBytes || frames>SaveJournal::MaxFrames || bool(count)!=bool(frames) || (!count && [h[@"resume_sha256"] length]))throw std::runtime_error("Invalid saved-game offer bounds");
@@ -553,9 +707,10 @@ int runSession(){@autoreleasepool{
        Reader request{payload};size_t offset=size_t(request.get(4));request.end();if(offset>=resumeBytes.size() || offset%SaveTransfer::chunkSize())throw std::runtime_error("Invalid saved-game chunk request");
        size_t count=std::min(SaveTransfer::chunkSize(),resumeBytes.size()-offset);Bytes chunk;append(chunk,offset,4);chunk.insert(chunk.end(),resumeBytes.begin()+offset,resumeBytes.begin()+offset+count);mustSend(c,11,chunk);progress=Clock::now();continue;
       }
+      if(type==11 && !directFileRoute(c))throw std::runtime_error("Saved-game transfers require a direct peer connection");
       if(type==11 && !host && !watcher && c==server && !running && !replayActive && !replayDone){
        Reader chunk{payload};size_t offset=size_t(chunk.get(4));Bytes bytes(payload.begin()+chunk.pos,payload.end());resumeTransfer.put(offset,bytes);
-       if(resumeTransfer.complete()){journal=SaveJournal::decode(resumeTransfer.finish(),saveIdentity);if(journal.players!=playerCount)throw std::runtime_error("Saved player count differs");if(journal.frames()!=resumeTotal)throw std::runtime_error("Saved-game frame count differs from offer");baseFrame=journal.frames();replayActive=true;}
+       if(resumeTransfer.complete()){journal=SaveJournal::decode(resumeTransfer.finish(),saveIdentity,SaveLoadPolicy::VerifyReplay);if(journal.players!=playerCount)throw std::runtime_error("Saved player count differs");if(journal.frames()!=resumeTotal)throw std::runtime_error("Saved-game frame count differs from offer");baseFrame=journal.frames();replayActive=true;}
        else{Bytes request;append(request,resumeTransfer.received(),4);mustSend(c,10,request);}progress=Clock::now();continue;
       }
       if(type==6 && host && peer.role=="guest" && !running){
@@ -567,27 +722,31 @@ int runSession(){@autoreleasepool{
        // An unreliable input may overtake reliable START. Authentication and
        // the bounded input window are enough to buffer it before simulation.
        if(useRollback){for(auto [f,mask]:inputTransport.receive(payload,nextFrame()))rollback.putRemote(f,mask);}
-       else{Reader r{payload};unsigned f=r.get(4);uint16_t mask=r.get(2);r.end();if(f<=delay)throw std::runtime_error("Invalid input frame");schedule.put(host?1:0,f,mask);}continue;}
+       else{Reader r{payload};unsigned f=static_cast<unsigned>(r.get(4));uint16_t mask=static_cast<uint16_t>(r.get(2));r.end();if(f<=delay)throw std::runtime_error("Invalid input frame");schedule.put(host?1:0,f,mask);}continue;}
       if(type==13 && multitap && !watcher && (host?peer.role=="guest":c==server)){
-       Reader r{payload};unsigned slot=r.get(1),f=r.get(4);uint16_t mask=r.get(2);r.end();
+       Reader r{payload};unsigned slot=static_cast<unsigned>(r.get(1)),f=static_cast<unsigned>(r.get(4));uint16_t mask=static_cast<uint16_t>(r.get(2));r.end();
        if(slot>=playerCount || slot==localPlayer || (host && slot!=peer.slot))throw std::runtime_error("Invalid input owner");
        rollback.putRemote(slot,f,mask);
        if(host)sendPlayers(13,payload,c);
        continue;
       }
-      if(type==4 && !watcher && running && (host?peer.role=="guest":c==server)){Reader r{payload};unsigned f=r.get(4);if(!f || f%60 || f>nextFrame()+120 || f+120<nextFrame() || payload.size()!=68)throw std::runtime_error("Invalid state checkpoint");std::string h(payload.begin()+4,payload.end());if(multitap){auto &hashes=multiHashes[f];unsigned slot=host?peer.slot:0;if(hashes.count(slot) && hashes[slot]!=h)throw std::runtime_error("Conflicting player checkpoint");hashes[slot]=h;compare();continue;}if(remoteHashes.count(f) && remoteHashes[f]!=h)throw std::runtime_error("Conflicting checkpoint");remoteHashes[f]=h;compare();continue;}
+      if(type==4 && !watcher && running && (host?peer.role=="guest":c==server)){Reader r{payload};unsigned f=static_cast<unsigned>(r.get(4));if(!f || f%60 || f>nextFrame()+120 || f+120<nextFrame() || payload.size()!=68)throw std::runtime_error("Invalid state checkpoint");std::string h(payload.begin()+4,payload.end());if(multitap){auto &hashes=multiHashes[f];unsigned slot=host?peer.slot:0;if(hashes.count(slot) && hashes[slot]!=h)throw std::runtime_error("Conflicting player checkpoint");hashes[slot]=h;compare();continue;}if(remoteHashes.count(f) && remoteHashes[f]!=h)throw std::runtime_error("Conflicting checkpoint");remoteHashes[f]=h;compare();continue;}
       if(type==8 && watcher && c==server){auto bundle=decodeStream(payload);unsigned f=bundle.frame,w=bundle.width,h=bundle.height;
        if(f>completed){uint64_t recovered=0,missing=0;Bytes audible=streamAudio(bundle,completed,recovered,missing);recoveredAudio+=recovered;unrecoveredAudio+=missing;bool gap=completed==0 || f!=completed+1;if(completed && gap){++audioGaps;++streamGaps;}++streamFrames;completed=f;lastVideo=hash(bundle.pixels);lastAudio=hash(bundle.audio);receivedAudioSamples+=bundle.audio.size()/4;
         lastPixels=std::move(bundle.pixels);lastW=w;lastH=h;received++;progress=Clock::now();if(firstStep==Clock::time_point{})firstStep=progress;else sessionFPS=(received-1)/std::chrono::duration<double>(progress-firstStep).count();
-        std::vector<int16_t> pcm(audible.size()/2);for(size_t i=0;i<pcm.size();i++)pcm[i]=int16_t(uint16_t(audible[2*i])|(uint16_t(audible[2*i+1])<<8));emu_frame sound{};sound.audio=pcm.data();sound.audio_frames=pcm.size()/2;
-        presentFrame(lastPixels,lastW,lastH,completed,role,&sound,bundle.audio.size()/4);if(traceLog)traceLog<<f<<" video "<<lastVideo<<"\n"<<f<<" audio "<<lastAudio<<"\n";
+        std::vector<int16_t> pcm(audible.size()/2);for(size_t i=0;i<pcm.size();i++)pcm[i]=int16_t(uint16_t(audible[2*i])|(uint16_t(audible[2*i+1])<<8));emu_frame sound{};sound.audio=pcm.data();sound.audio_frames=static_cast<uint32_t>(pcm.size()/2);
+        presentFrame(lastPixels,lastW,lastH,completed,role,&sound,static_cast<unsigned>(bundle.audio.size()/4));if(traceLog)traceLog<<f<<" video "<<lastVideo<<"\n"<<f<<" audio "<<lastAudio<<"\n";
        }continue;}
 
       throw std::runtime_error("Role cannot send this message");
-     }catch(const std::exception&){if(!host || peer.role=="guest")throw;net->CloseConnection(c,0,"invalid watcher",false);peers.erase(c);break;}
+     }catch(const std::exception &error){if(!host || peer.role=="guest")throw;
+      const auto *admissionError=dynamic_cast<const nx_direct::AdmissionError*>(&error);
+      int reason=int(admissionError?admissionError->reason:nx_direct::Rejection::Invalid);
+      fprintf(stderr,"Peer admission rejected (%d): %s\n",reason,nx_direct::rejectionMessage(reason));
+      net->CloseConnection(c,reason,"admission rejected",false);peers.erase(c);directParticipants();break;}
     }
    }
-   if(!host && !hello && peers.count(server) && peers[server].connected && now-peers[server].born>std::chrono::seconds(5)){mustSend(server,1,json(@{@"key":ns(playKey),@"role":ns(role),@"session":ns(sessionID),@"compatibility":compat,@"stream_version":@8,@"netcode":multitap?@"rollback-mp-v1":useRollback?@"rollback-v3":@"delay-v2"}));hello=true;}
+   if(!host && !hello && peers.count(server) && peers[server].connected && now-peers[server].born>std::chrono::milliseconds(standalone()?0:5000)){mustSend(server,1,json(@{@"player_name":directName(config[@"player_name"],@"Player 2"),@"pacing_v1":@YES,@"preferred_period_ns":config[@"display_period_ns"]?:@0,@"key":ns(playKey),@"role":ns(role),@"session":ns(sessionID),@"compatibility":compat,@"stream_version":@8,@"netcode":multitap?@"rollback-mp-v1":useRollback?@"rollback-v3":@"delay-v2"}));hello=true;}
    // Rebuild saved state in small slices on the sole emulator owner. HTTP
    // workers keep leases alive and GNS callbacks are serviced between slices.
    // Replayed output never enters the player or spectator presentation queues.
@@ -597,34 +756,39 @@ int runSession(){@autoreleasepool{
      if(runOffset==entry.frames){++runIndex;runOffset=0;}resumeFrame=replayed;
     }while(replayed<journal.frames() && Clock::now()<deadline && !closeRequested());
     progress=Clock::now();
-    if(replayed==journal.frames()){check(emu_state_copy(core,state.data(),stateSize));journal.verifyFinal(saveDigest(state));resumeHash=hash(state);replayActive=false;replayDone=true;
+    if(replayed==journal.frames()){check(emu_state_copy(core,state.data(),stateSize));journal.adoptVerifiedIdentity(saveIdentity,saveDigest(state));resumeHash=hash(state);replayActive=false;replayDone=true;
      if(host && saveWriter){saveCheckpoint=state;saveCheckpointFrame=baseFrame;saveWriter->submit(journal);}
      if(!host){Bytes ready(resumeHash.begin(),resumeHash.end());mustSend(server,6,ready);readySent=true;}
     }
    }
    unsigned readyPlayers=0;for(auto &[c,p]:peers)if(p.authenticated && p.role=="guest" && p.ready)++readyPlayers;
-   if(host && readyPlayers==playerCount-1 && replayDone && !running){SteamNetConnectionRealTimeStatus_t startStats{};int rtt=net->GetConnectionRealTimeStatus(guest,&startStats,0,nullptr)==k_EResultOK?startStats.m_nPing:-1;
+   bool canStart=host && readyPlayers==playerCount-1 && replayDone && !running;
+   if(managedLobby && host && !running)lobbyReady=canStart;
+   if(canStart && (!managedLobby || __atomic_load_n(mappedInput+129,__ATOMIC_ACQUIRE)==1)){SteamNetConnectionRealTimeStatus_t startStats{};int rtt=net->GetConnectionRealTimeStatus(guest,&startStats,0,nullptr)==k_EResultOK?startStats.m_nPing:-1;
     Bytes start(resumeHash.begin(),resumeHash.end());sendPlayers(7,start);running=true;progress=Clock::now();auto offset=hostStartOffset(rtt);hostStartOffsetMS=offset.count()/1000.0;pace=progress+offset;
    }
+   if(managedLobby && running && !lobbyStarted.load()) { lobbyReady=false; lobbyStarted=true; }
    if(!running && Clock::now()-preparationStarted>std::chrono::minutes(10))throw std::runtime_error("Saved-game/session preparation timed out");
-   if(!watcher && running && useRollback){rollback.reconcile();rollbackCount=rollback.rollbackCount;rollbackFrames=rollback.replayedFrames;rollbackDepth=rollback.maximumDepth;confirmedFrame=rollback.confirmed();}
+   if(!watcher && running && useRollback){auto replayStart=Clock::now();rollback.reconcile();networkReplayMaxNS=std::max(networkReplayMaxNS.load(),uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-replayStart).count()));rollbackCount=rollback.rollbackCount;rollbackFrames=rollback.replayedFrames;rollbackDepth=rollback.maximumDepth;confirmedFrame=rollback.confirmed();}
    if(!watcher && running && (!maxFrames || completed<maxFrames)){
     if(!inputsReady()){if(waitingSince==Clock::time_point{})waitingSince=Clock::now();}
     else if(waitingSince!=Clock::time_point{}){networkWaitNS+=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-waitingSince).count();waitingSince=Clock::time_point{};}
     unsigned frame=nextFrame();if(inputSampleDue(sampled,frame,now,pace) && (!useRollback || inputsReady())){uint16_t mask=trace.empty()?liveInput.load():trace.at(baseFrame+frame-1)[localPlayer];unsigned target=useRollback?frame:schedule.sampleFrame();inputSampleTimes[target]=Clock::now();if(!useRollback){schedule.put(host?0:1,target,mask);Bytes b;append(b,target,4);append(b,mask,2);mustSend(host?guest:server,3,b);}else{rollbackOutput={};if(multitap){Bytes b;append(b,localPlayer,1);append(b,target,4);append(b,mask,2);sendPlayers(13,b);++inputPackets;}else{inputTransport.sample(target,mask);sendInputs();}}sampled=frame;sampledMask=mask;}
-    if(inputsReady() && sampled==frame && now>=pace){auto stamp=inputSampleTimes.find(frame);if(stamp!=inputSampleTimes.end()){inputQueueMS=std::chrono::duration<double,std::milli>(Clock::now()-stamp->second).count();inputSampleTimes.erase(stamp);}std::array<uint16_t,2> input{};if(!useRollback)input=schedule.take();emu_frame output{};auto coreStart=Clock::now();if(firstStep==Clock::time_point{})firstStep=coreStart;
+    if(inputsReady() && sampled==frame && now>=pace){auto stamp=inputSampleTimes.find(frame);if(stamp!=inputSampleTimes.end()){inputQueueMS=std::chrono::duration<double,std::milli>(Clock::now()-stamp->second).count();networkInputMaxNS=std::max(networkInputMaxNS.load(),uint64_t(inputQueueMS.load()*1e6));inputSampleTimes.erase(stamp);}std::array<uint16_t,2> input{};if(!useRollback)input=schedule.take();emu_frame output{};auto coreStart=Clock::now();auto coreCPUStart=threadCPUTimeNS();if(firstStep==Clock::time_point{})firstStep=coreStart;
      if(useRollback){rollback.advance(sampledMask);output=rollbackOutput;audible=correctedAudio.forward(output.audio,output.audio_frames);output.audio=audible.data();}else check(emu_step(core,input[0],input[1],&output));completed=frame;progress=lastStep=Clock::now();
-     auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(lastStep-coreStart).count();coreNS+=elapsed;maxCoreNS=std::max(maxCoreNS,uint64_t(elapsed));
+     auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(lastStep-coreStart).count();auto cpuEnd=threadCPUTimeNS();if(coreCPUStart && cpuEnd>=coreCPUStart){auto cpu=cpuEnd-coreCPUStart;networkCoreCPUmaxNS=std::max(networkCoreCPUmaxNS.load(),cpu);networkCoreOffCPUmaxNS=std::max(networkCoreOffCPUmaxNS.load(),uint64_t(elapsed)>cpu?uint64_t(elapsed)-cpu:0);}
+     coreNS+=elapsed;maxCoreNS=std::max(maxCoreNS,uint64_t(elapsed));networkCoreMaxNS=maxCoreNS;networkFrames=frame;
      // Deadlines advance from the previous deadline, not from work completion.
      // After a long stall, avoid an unbounded catch-up burst.
-     const auto interval=std::chrono::microseconds(emu_frame_duration_us(core));pace+=interval;
-     if(progress-pace>interval*4){pace=progress+interval;++pacingResets;}
+     const auto interval=std::chrono::nanoseconds(networkPeriodNS.load());pace+=interval;
+     if(progress-pace>interval*4){pace=progress+interval;++pacingResets;networkPacingResets=pacingResets;}
      if(frame>1)sessionFPS=(frame-1)/std::chrono::duration<double>(lastStep-firstStep).count();
      lastW=output.width;lastH=output.height;lastPixels.resize(lastW*lastH*2);for(unsigned y=0;y<lastH;y++)memcpy(lastPixels.data()+y*lastW*2,output.video+y*output.pitch,lastW*2);lastVideo=hash(lastPixels);
      if(!useRollback && frame%60==0){lastHash=stateHash();localHashes[frame]=lastHash;Bytes b;append(b,frame,4);b.insert(b.end(),lastHash.begin(),lastHash.end());sendPlayers(4,b);compare();if(traceLog)traceLog<<frame<<" state "<<lastHash<<"\n";}
      if(host){for(unsigned i=0;i<output.audio_frames*2;i++)append(pendingAudio,uint16_t(output.audio[i]),2);}
      if(host){std::vector<HSteamNetConnection> watchers;for(auto &[c,p]:peers)if(p.authenticated && p.role=="spectator")watchers.push_back(c);lastAudio=hash(pendingAudio);encoder->submit(lastPixels,pendingAudio,audioHistory,lastW,lastH,frame,watchers);for(unsigned i=SpectatorHistory-1;i>0;--i)audioHistory[i]=std::move(audioHistory[i-1]);audioHistory[0]=std::move(pendingAudio);pendingAudio.clear();if(traceLog)traceLog<<frame<<" video "<<lastVideo<<"\n"<<frame<<" audio "<<lastAudio<<"\n";}
      presentFrame(lastPixels,lastW,lastH,frame,role,&output);
+     if(maxFrames && completed>=maxFrames)networkFiniteComplete=true;
     }
    }
    // Continue redundant delivery and ACKs when prediction is exhausted and
@@ -639,12 +803,14 @@ int runSession(){@autoreleasepool{
   }}
   finalSave.finish();
   std::string finalSaveError;{std::lock_guard<std::mutex> lock(saveStatusMutex);finalSaveError=saveError;}
-  NSDictionary *performance=@{@"installed_turn_expires_at":@(installedTURNExpiresAt.load()),@"lobby_transient_retries":@(lobbyTransientRetries.load()),@"signal_transient_retries":@(signalTransientRetries.load()),@"lobby_reconnecting":@(lobbyRetrying.load() || signalRetrying.load()),@"save_completed_frame":@(saveCompletedFrame.load()),@"save_error":ns(finalSaveError),@"resume_frame":@(resumeFrame.load()),@"resume_total":@(resumeTotal.load()),@"netcode":multitap?@"rollback-mp-v1":useRollback?@"rollback-v3":@"delay-v2",@"confirmed_frame":@(rollback.confirmed()),@"input_packets":@(inputPackets),@"input_send_drops":@(inputSendDrops),@"input_receipt_frame":@(inputTransport.received()),@"input_acknowledged_frame":@(inputTransport.acknowledged()),@"input_duplicate_masks":@(inputTransport.duplicateInputs),@"rollback_count":@(rollback.rollbackCount),@"replayed_frames":@(rollback.replayedFrames),@"maximum_rollback_depth":@(rollback.maximumDepth),@"route":selectedRoute==2?@"relay":selectedRoute==1?@"direct":@"unknown",@"rtt_ms":@(networkRTT.load()),@"connection_quality":@(networkQuality.load()),@"simulation_fps":@(watcher?0:sessionFPS.load()),@"received_video_fps":@(watcher?sessionFPS.load():0),@"average_core_ms":@(completed?coreNS/1e6/completed:0),@"maximum_core_ms":@(maxCoreNS/1e6),@"network_wait_ms":@(networkWaitNS/1e6),@"pacing_resets":@(pacingResets),@"encoder":encoder?encoder->metrics():@{}};
-  if(!reportPath.empty()){NSDictionary *r=@{@"result":@"PASS",@"performance":performance,@"role":ns(role),@"frames":@(completed),@"received_video_frames":@(received),@"received_audio_samples":@(receivedAudioSamples),@"audio_discontinuities":@(audioGaps),@"recovered_audio_frames":@(recoveredAudio.load()),@"unrecovered_audio_frames":@(unrecoveredAudio.load()),@"audio_sha256":ns(lastAudio),@"state_sha256":ns(lastHash),@"video_sha256":ns(lastVideo)};auto b=json(r);std::ofstream f(reportPath);f.write((char*)b.data(),b.size());if(!lastPixels.empty())[[bitmap(lastPixels,lastW,lastH) representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:ns(reportPath+".png") atomically:YES];}
+  NSDictionary *performance=@{@"connection_players":ns(connectingPlayers),@"installed_turn_expires_at":@(installedTURNExpiresAt.load()),@"lobby_transient_retries":@(lobbyTransientRetries.load()),@"signal_transient_retries":@(signalTransientRetries.load()),@"lobby_reconnecting":@(lobbyRetrying.load() || signalRetrying.load()),@"save_completed_frame":@(saveCompletedFrame.load()),@"save_error":ns(finalSaveError),@"resume_frame":@(resumeFrame.load()),@"resume_total":@(resumeTotal.load()),@"netcode":multitap?@"rollback-mp-v1":useRollback?@"rollback-v3":@"delay-v2",@"confirmed_frame":@(rollback.confirmed()),@"input_packets":@(inputPackets),@"input_send_drops":@(inputSendDrops),@"input_receipt_frame":@(inputTransport.received()),@"input_acknowledged_frame":@(inputTransport.acknowledged()),@"input_duplicate_masks":@(inputTransport.duplicateInputs),@"rollback_count":@(rollback.rollbackCount),@"replayed_frames":@(rollback.replayedFrames),@"maximum_rollback_depth":@(rollback.maximumDepth),@"route":selectedRoute==2?@"relay":selectedRoute==1?@"direct":@"unknown",@"rtt_ms":@(networkRTT.load()),@"connection_quality":@(networkQuality.load()),@"simulation_fps":@(watcher?0:sessionFPS.load()),@"received_video_fps":@(watcher?sessionFPS.load():0),@"average_core_ms":@(completed?coreNS/1e6/completed:0),@"maximum_core_ms":@(maxCoreNS/1e6),@"host_start_offset_ms":@(hostStartOffsetMS.load()),@"network_wait_ms":@(networkWaitNS/1e6),@"pacing_resets":@(pacingResets),@"encoder":encoder?encoder->metrics():@{}};
+  if(!reportPath.empty()){NSDictionary *r=@{@"result":@"PASS",@"performance":performance,@"role":ns(role),@"frames":@(completed),@"received_video_frames":@(received),@"received_audio_samples":@(receivedAudioSamples),@"audio_discontinuities":@(audioGaps),@"recovered_audio_frames":@(recoveredAudio.load()),@"unrecovered_audio_frames":@(unrecoveredAudio.load()),@"audio_sha256":ns(lastAudio),@"state_sha256":ns(lastHash),@"video_sha256":ns(lastVideo)};auto b=json(r);std::ofstream f(reportPath);f.write((char*)b.data(),b.size());
+if(!lastPixels.empty())[[bitmap(lastPixels,lastW,lastH) representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:ns(reportPath+".png") atomically:YES];
+}
   encoder.reset();signalWorker.reset();lobbyWorker.reset();
   if(launched){try{api(@"stop",@"POST",@{});}catch(...) {}}
   if(core)emu_destroy(core);GameNetworkingSockets_Kill();printf("{\"status\":\"Game ended\"}\n");return 0;
- }catch(const std::exception &e){encoder.reset();signalWorker.reset();lobbyWorker.reset();if(launched){try{api(@"stop",@"POST",@{});}catch(...) {}}if(core)emu_destroy(core);if(net)GameNetworkingSockets_Kill();std::string shutdownSaveError;{std::lock_guard<std::mutex> lock(saveStatusMutex);shutdownSaveError=saveError;}auto b=json(@{@"error":ns(e.what()),@"frames":@(completed),@"save_completed_frame":@(saveCompletedFrame.load()),@"save_error":ns(shutdownSaveError)});if([config[@"audio_report"] isKindOfClass:NSString.class]){std::ofstream diagnostic(str(config[@"audio_report"])+".session.json");diagnostic.write((char*)b.data(),b.size());}fwrite(b.data(),1,b.size(),stdout);puts("");if(!reportPath.empty()){std::ofstream f(reportPath);f.write((char*)b.data(),b.size());}return 1;}
+ }catch(const std::exception &e){sessionError=e.what();encoder.reset();signalWorker.reset();lobbyWorker.reset();if(launched){try{api(@"stop",@"POST",@{});}catch(...) {}}if(core)emu_destroy(core);if(net)GameNetworkingSockets_Kill();std::string shutdownSaveError;{std::lock_guard<std::mutex> lock(saveStatusMutex);shutdownSaveError=saveError;}auto b=json(@{@"error":ns(e.what()),@"frames":@(completed),@"save_completed_frame":@(saveCompletedFrame.load()),@"save_error":ns(shutdownSaveError)});if([config[@"audio_report"] isKindOfClass:NSString.class]){std::ofstream diagnostic(str(config[@"audio_report"])+".session.json");diagnostic.write((char*)b.data(),b.size());}fwrite(b.data(),1,b.size(),stdout);puts("");if(!reportPath.empty()){std::ofstream f(reportPath);f.write((char*)b.data(),b.size());}return 1;}
 }}
 
 // Download before normal gameplay admission. The frontend supplies a new local
@@ -656,7 +822,7 @@ static void romProgress(NSString *phase,size_t received,size_t total){
  NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"phase":phase,@"received":@(received),@"total":@(total)} options:0 error:nil];
  [data writeToFile:config[@"rom_transfer_progress"] options:NSDataWritingAtomic error:nil];
 }
-static int receiveROM(){@autoreleasepool{
+[[maybe_unused]] static int receiveROM(){@autoreleasepool{
  std::unique_ptr<SignalWorker> signalsWorker;std::unique_ptr<LobbyWorker> lobby;
  try {
   validateLobbyOrigin();
@@ -684,31 +850,43 @@ static int receiveROM(){@autoreleasepool{
   }
   NSDictionary *session=admission[@"session"];
   if(![session[@"transport"] isEqual:@"ice"])throw std::runtime_error("ROM transfer requires Automatic network play");
-  std::string sessionID=str(session[@"id"]);bool relay=[session[@"route"] isEqual:@"relay"];
-  NSDictionary *settings=connectionSettings(admission,true,relay);
+  std::string sessionID=str(session[@"id"]);
+  NSDictionary *settings=connectionSettings(admission,false,false);
   SteamNetworkingIdentity identity;identity.Clear();if(!identity.ParseString([admission[@"identity"] UTF8String]))throw std::runtime_error("Invalid player identity");
   SteamDatagramErrMsg error;if(!GameNetworkingSockets_Init(&identity,error))throw std::runtime_error(error);net=SteamNetworkingSockets();
   auto utils=SteamNetworkingUtils();utils->SetGlobalConfigValuePtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,(void*)&connection);
   utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth,2);
   utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Implementation,1);
   NSArray *turn=settings[@"turn_servers"];
-  utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,relay?1:(turn.count?7:6));
+  utils->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable,6);
   utils->SetGlobalConfigValueString(k_ESteamNetworkingConfig_P2P_STUN_ServerList,[[settings[@"stun_servers"] componentsJoinedByString:@","] UTF8String]);
   utils->SetGlobalConfigValueString(k_ESteamNetworkingConfig_P2P_TURN_ServerList,[[turn componentsJoinedByString:@","] UTF8String]);
   if(turn.count){NSMutableArray *users=[NSMutableArray array],*passwords=[NSMutableArray array];for(NSUInteger i=0;i<turn.count;i++){[users addObject:settings[@"turn_username"]];[passwords addObject:settings[@"turn_password"]];}
    utils->SetGlobalConfigValueString(k_ESteamNetworkingConfig_P2P_TURN_UserList,[[users componentsJoinedByString:@","] UTF8String]);utils->SetGlobalConfigValueString(k_ESteamNetworkingConfig_P2P_TURN_PassList,[[passwords componentsJoinedByString:@","] UTF8String]);}
   auto mailbox=std::make_shared<SignalMailbox>();signalsWorker=std::make_unique<SignalWorker>(mailbox,sessionID,[admission[@"signaling_request_ids"] isEqual:@YES]);lobby=std::make_unique<LobbyWorker>(admission);
   SteamNetworkingIdentity remote;remote.Clear();if(!remote.ParseString([admission[@"host_identity"] UTF8String]))throw std::runtime_error("Invalid host identity");
-  server=net->ConnectP2PCustomSignaling(new LobbySignaler(mailbox,str(admission[@"host_identity"])),&remote,0,0,nullptr);if(!server)throw std::runtime_error("Cannot connect to host for ROM transfer");peers[server]={};
+  SteamNetworkingConfigValue_t timeout;
+  timeout.SetInt32(k_ESteamNetworkingConfig_TimeoutInitial,transferConnectMS);
+  transferEndReason=0;
+  server=net->ConnectP2PCustomSignaling(new LobbySignaler(mailbox,str(admission[@"host_identity"])),&remote,0,1,&timeout);if(!server)throw std::runtime_error("Cannot connect to host for ROM transfer");peers[server]={};
   romProgress(@"Connecting to the host…");
   size_t transferTotal=0;bool requested=false,offered=false;SaveTransfer transfer;
   while(!transfer.complete()){@autoreleasepool{
    if(closeRequested() || Clock::now()>deadline)throw std::runtime_error("ROM transfer cancelled or timed out");
    admission=lobby->read();if(![admission[@"session"] isKindOfClass:NSDictionary.class] || ![admission[@"session"][@"id"] isEqual:ns(sessionID)])throw std::runtime_error("Host ended the session");
-   signalsWorker->poll(net,false);net->RunCallbacks();if(failed)throw std::runtime_error("ROM transfer connection ended; check host sharing and build version");
+   signalsWorker->poll(net,false);net->RunCallbacks();if(failed){
+    // Keep peer-supplied debug strings out of the UI.
+    const char *phase=requested?"Direct download interrupted":
+     transferEndReason==k_ESteamNetConnectionEnd_Misc_P2P_Rendezvous?"Host did not answer the lobby connection request":
+     "Direct connection to host failed";
+    throw std::runtime_error(std::string(phase)+" ("+std::to_string(transferEndReason)+"). "+
+     (requested?"Leave and rejoin the lobby to request a new transfer.":"Keep the host transfer open and retry Download Game."));
+   }
+   if(peers.count(server) && peers[server].connected && !directFileRoute(server))throw std::runtime_error("File transfers need a direct connection. Relay transfer is disabled; import the game locally or fix direct connectivity.");
    if(!requested && peers.count(server) && peers[server].connected){mustSend(server,20,json(@{@"key":admission[@"play_key"],@"session":ns(sessionID),@"compatibility":compat}));requested=true;}
    SteamNetworkingMessage_t *message=nullptr;
    if(net->ReceiveMessagesOnConnection(server,&message,1)>0){Bytes b((uint8_t*)message->m_pData,(uint8_t*)message->m_pData+message->m_cbSize);message->Release();
+    if(!directFileRoute(server))throw std::runtime_error("File transfer route is no longer direct");
     if(b.empty() || b.size()>65536)throw std::runtime_error("Invalid ROM message");unsigned type=b[0];Bytes payload(b.begin()+1,b.end());
     if(type==24){id reason=object(payload)[@"error"];throw std::runtime_error([reason isKindOfClass:NSString.class] && [reason length]<=512?str(reason):"Host refused ROM transfer");}
     if(type==21 && !offered){NSDictionary *offer=object(payload);if(![offer[@"bytes"] isKindOfClass:NSNumber.class])throw std::runtime_error("Invalid ROM byte count");auto count=[offer[@"bytes"] unsignedLongLongValue];
@@ -728,7 +906,7 @@ static int receiveROM(){@autoreleasepool{
   auto output=json(@{@"result":@"PASS",@"bytes":@(bytes.size()),@"sha256":config[@"expected_rom_sha256"],@"route":(info.m_nFlags&k_nSteamNetworkConnectionInfoFlags_Relayed)?@"relay":@"direct"});
   net->CloseConnection(server,0,"ROM received",true);signalsWorker.reset();lobby.reset();GameNetworkingSockets_Kill();net=nullptr;
   fwrite(output.data(),1,output.size(),stdout);puts("");return 0;
- }catch(const std::exception &e){signalsWorker.reset();lobby.reset();if(net){GameNetworkingSockets_Kill();net=nullptr;}auto output=json(@{@"error":ns(e.what())});fwrite(output.data(),1,output.size(),stdout);puts("");return 1;}
+ }catch(const std::exception &e){signalsWorker.reset();lobby.reset();if(net){GameNetworkingSockets_Kill();net=nullptr;}sessionError=e.what();auto output=json(@{@"error":ns(e.what())});fwrite(output.data(),1,output.size(),stdout);puts("");return 1;}
 }}
 
 // AppKit and controller sampling stay on the main thread. Audio pulls from
@@ -740,24 +918,37 @@ int main(){@autoreleasepool{
   struct sigaction termination{};termination.sa_handler=requestTermination;sigemptyset(&termination.sa_mask);
   if(sigaction(SIGTERM,&termination,nullptr) || sigaction(SIGINT,&termination,nullptr))throw std::runtime_error("Cannot install clean shutdown handlers");
   std::string line;std::getline(std::cin,line);if(line.size()>16384)throw std::runtime_error("Invalid launch configuration");config=object(Bytes(line.begin(),line.end()));
+  if([config[@"direct_probe"] boolValue]){
+   NSURL *destination=config[@"receive_rom"]?[NSURL fileURLWithPath:config[@"receive_rom"]]:nil;
+   auto value=directExchange(config,destination,^(uint64_t received,uint64_t total){
+    romProgress(@"Downloading directly from the host",received,total);
+   });
+   auto output=json(value);fwrite(output.data(),1,output.size(),stdout);puts("");return 0;
+  }
   if(config[@"receive_rom"])return receiveROM();
   if([config[@"headless"] boolValue])return runSession();
+  managedLobby=standalone() && [config[@"managed_lobby"] boolValue];
+  if(managedLobby && ![config[@"input_state_path"] isKindOfClass:NSString.class])throw std::runtime_error("Missing lobby controls");
   if(NSString *path=config[@"input_state_path"]){
+   const size_t inputBytes=managedLobby?520:516;
    int fd=open(path.fileSystemRepresentation,O_RDONLY|O_NOFOLLOW);struct stat st{};
-   if(fd<0 || fstat(fd,&st) || st.st_size!=516 || st.st_uid!=getuid()){if(fd>=0)close(fd);throw std::runtime_error("Cannot open saved controller bindings channel");}
-   void *p=mmap(nullptr,516,PROT_READ,MAP_SHARED,fd,0);close(fd);
+   if(fd<0 || fstat(fd,&st) || st.st_size!=static_cast<off_t>(inputBytes) || st.st_uid!=getuid()){if(fd>=0)close(fd);throw std::runtime_error("Cannot open saved controller bindings channel");}
+   void *p=mmap(nullptr,inputBytes,PROT_READ,MAP_SHARED,fd,0);close(fd);
    if(p==MAP_FAILED)throw std::runtime_error("Cannot read saved controller bindings channel");mappedInput=(const uint32_t*)p;
   }
   [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];[NSApp finishLaunching];
   NSWindow *window=[[GameWindow alloc]initWithContentRect:NSMakeRect(0,0,768,672) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];window.releasedWhenClosed=NO;window.title=@"Network Play — Connecting";
-  GameView *view=[[GameView alloc]initWithFrame:window.contentView.bounds];view.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;window.contentView=view;
+  GameView *view=[[GameView alloc]initWithFrame:window.contentView.bounds];if(view.rendererFailure)throw std::runtime_error(str(view.rendererFailure));view.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;window.contentView=view;
   ConnectionAnimationView *connectionArt=[[ConnectionAnimationView alloc]initWithFrame:NSZeroRect];connectionArt.translatesAutoresizingMaskIntoConstraints=NO;[view addSubview:connectionArt];
   NSImage *controllerIcon=[NSImage imageWithSystemSymbolName:@"gamecontroller.fill" accessibilityDescription:@"Network player"];
   for(unsigned i=0;i<2;i++){NSImageView *player=[NSImageView imageViewWithImage:controllerIcon];player.contentTintColor=i?[NSColor colorWithRed:0.15 green:0.8 blue:1 alpha:1]:[NSColor colorWithRed:0.72 green:0.35 blue:1 alpha:1];player.frame=NSMakeRect(i?285:0,25,55,50);[connectionArt addSubview:player];}
   NSTextField *brand=[NSTextField labelWithString:@"OpenEmu-NX"];brand.textColor=NSColor.whiteColor;brand.font=[NSFont systemFontOfSize:28 weight:NSFontWeightSemibold];brand.translatesAutoresizingMaskIntoConstraints=NO;[view addSubview:brand];
   NSTextField *connectionLabel=[NSTextField wrappingLabelWithString:@"Connecting to game…"];connectionLabel.alignment=NSTextAlignmentCenter;connectionLabel.textColor=NSColor.secondaryLabelColor;connectionLabel.font=[NSFont systemFontOfSize:16 weight:NSFontWeightMedium];connectionLabel.translatesAutoresizingMaskIntoConstraints=NO;[view addSubview:connectionLabel];
   [NSLayoutConstraint activateConstraints:@[[connectionArt.widthAnchor constraintEqualToConstant:340],[connectionArt.heightAnchor constraintEqualToConstant:100],[connectionArt.centerXAnchor constraintEqualToAnchor:view.centerXAnchor],[connectionArt.centerYAnchor constraintEqualToAnchor:view.centerYAnchor constant:-12],[brand.centerXAnchor constraintEqualToAnchor:view.centerXAnchor],[brand.bottomAnchor constraintEqualToAnchor:connectionArt.topAnchor constant:-12],[connectionLabel.widthAnchor constraintLessThanOrEqualToAnchor:view.widthAnchor multiplier:0.85],[connectionLabel.centerXAnchor constraintEqualToAnchor:view.centerXAnchor],[connectionLabel.topAnchor constraintEqualToAnchor:connectionArt.bottomAnchor constant:12]]];
-  WindowDelegate *wd=[WindowDelegate new];window.delegate=wd;[window center];[window makeKeyAndOrderFront:nil];[window makeFirstResponder:view];[NSApp activateIgnoringOtherApps:YES];
+  WindowDelegate *wd=[WindowDelegate new];window.delegate=wd;[window center];
+  auto showGame=[&](){[window makeKeyAndOrderFront:nil];[window makeFirstResponder:view];[NSApp activateIgnoringOtherApps:YES];};
+  bool inLobby=managedLobby;
+  if(!inLobby)showGame();
   AVAudioEngine *audio=[AVAudioEngine new];AVAudioFormat *format=[[AVAudioFormat alloc]initStandardFormatWithSampleRate:32040 channels:2];
   mach_timebase_info_data_t timebase;mach_timebase_info(&timebase);double hostSecondsPerTick=double(timebase.numer)/timebase.denom/1e9;
   AVAudioSourceNode *source=[[AVAudioSourceNode alloc]initWithFormat:format renderBlock:^OSStatus(BOOL *silence,const AudioTimeStamp *timestamp,AVAudioFrameCount frames,AudioBufferList *buffers){
@@ -772,17 +963,21 @@ int main(){@autoreleasepool{
   [audio attachNode:source];[audio connect:source to:audio.mainMixerNode format:format];NSError *error=nil;BOOL audioStarted=[audio startAndReturnError:&error];
   std::atomic<bool> done{false};int result=1;
   std::thread simulation([&]{result=runSession();done=true;});unsigned displayed=0;uint64_t displayedFrames=0,skippedPictures=0;auto firstPicture=Clock::time_point{},lastPicture=firstPicture;
-  uint64_t conversionNS=0,maximumConversionNS=0;auto nextReport=Clock::now()+std::chrono::seconds(5),titleTime=Clock::now();uint64_t titleDraws=0;std::string displayedRole;
+  uint64_t conversionNS=0,maximumConversionNS=0;auto nextReport=Clock::now(),titleTime=Clock::now();uint64_t titleDraws=0;std::string displayedRole;
   VideoPhase videoPhase;
   auto lastTick=Clock::time_point{};double maximumTickGapMS=0,videoPosition=0,refreshHz=0,audioHostLead=0;uint64_t delayedTicks=0,displayCallbacks=0,repeatedDisplayFrames=0;
-  auto diagnostics=[&](){std::string saveIssue;{std::lock_guard<std::mutex> lock(saveStatusMutex);saveIssue=saveError;}NSDictionary *d=@{@"installed_turn_expires_at":@(installedTURNExpiresAt.load()),@"lobby_transient_retries":@(lobbyTransientRetries.load()),@"signal_transient_retries":@(signalTransientRetries.load()),@"lobby_reconnecting":@(lobbyRetrying.load() || signalRetrying.load()),@"save_completed_frame":@(saveCompletedFrame.load()),@"save_error":ns(saveIssue),@"resume_frame":@(resumeFrame.load()),@"resume_total":@(resumeTotal.load()),@"rollback_player":@(rollbackPlayer.load()),@"rollback_count":@(rollbackCount.load()),@"replayed_frames":@(rollbackFrames.load()),@"maximum_rollback_depth":@(rollbackDepth.load()),@"confirmed_frame":@(confirmedFrame.load()),@"configured_input_delay_ms":@(inputDelayMS.load()),@"latest_input_queue_ms":@(inputQueueMS.load()),@"host_start_offset_ms":@(hostStartOffsetMS.load()),@"network_route":selectedRoute==2?@"relay":selectedRoute==1?@"direct":@"connecting",@"network_rtt_ms":@(networkRTT.load()),@"network_quality":@(networkQuality.load()),@"audio_engine_started":@(audioStarted),@"minimum_playback_rate":@(playback.minimumRatePPM.load()/1e6),@"maximum_playback_rate":@(playback.maximumRatePPM.load()/1e6),@"received_video_frames":@(streamFrames.load()),@"stream_discontinuities":@(streamGaps.load()),@"recovered_audio_frames":@(recoveredAudio.load()),@"unrecovered_audio_frames":@(unrecoveredAudio.load()),@"received_video_fps":@(sessionFPS.load()),@"displayed_frames":@(displayedFrames),@"skipped_queued_pictures":@(skippedPictures),@"displayed_fps":@(displayedFrames>1?(displayedFrames-1)/std::chrono::duration<double>(lastPicture-firstPicture).count():0),@"drawn_frames":@(view.drawnFrames),@"drawn_fps":@(view.drawnFrames>1?(view.drawnFrames-1)/(view.lastDraw-view.firstDraw):0),@"maximum_draw_gap_ms":@(view.maximumDrawGap*1000),@"maximum_playback_draw_gap_ms":@(view.maximumPlaybackDrawGap*1000),@"playback_draw_stalls":@(view.playbackDrawStalls),@"maximum_ui_tick_gap_ms":@(maximumTickGapMS),@"delayed_ui_ticks":@(delayedTicks),@"display_callbacks":@(displayCallbacks),@"repeated_display_frames":@(repeatedDisplayFrames),@"display_synchronized":@YES,@"display_refresh_hz":@(refreshHz),@"audio_block_ms":@(videoClock.blockDuration()*1000),@"audio_host_lead_ms":@(audioHostLead*1000),@"draw_gaps_over_25ms":@(view.playbackMicrostutters),@"discarded_queued_pictures":@(discardedPictures.load()),@"average_conversion_ms":@(displayedFrames?conversionNS/1e6/displayedFrames:0),@"maximum_conversion_ms":@(maximumConversionNS/1e6),@"rendered_sample_frames":@(playback.rendered.load()),@"underruns":@(playback.underruns.load()),@"backlog_trims":@(playback.trims.load()),@"dropped_sample_frames":@(playback.dropped.load()),@"maximum_buffered_sample_frames":@(playback.maximumBuffered.load())};
+  auto diagnostics=[&](){std::string stage,players;{std::lock_guard<std::mutex> lock(connectingMutex);stage=connectingStage;players=connectingPlayers;}std::string saveIssue;{std::lock_guard<std::mutex> lock(saveStatusMutex);saveIssue=saveError;}NSDictionary *d=@{@"lobby_ready":@(lobbyReady.load()),@"connection_stage":ns(stage),@"connection_players":ns(players),@"installed_turn_expires_at":@(installedTURNExpiresAt.load()),@"lobby_transient_retries":@(lobbyTransientRetries.load()),@"signal_transient_retries":@(signalTransientRetries.load()),@"lobby_reconnecting":@(lobbyRetrying.load() || signalRetrying.load()),@"save_completed_frame":@(saveCompletedFrame.load()),@"save_error":ns(saveIssue),@"resume_frame":@(resumeFrame.load()),@"resume_total":@(resumeTotal.load()),@"rollback_player":@(rollbackPlayer.load()),@"rollback_count":@(rollbackCount.load()),@"replayed_frames":@(rollbackFrames.load()),@"maximum_rollback_depth":@(rollbackDepth.load()),@"confirmed_frame":@(confirmedFrame.load()),@"configured_input_delay_ms":@(inputDelayMS.load()),@"latest_input_queue_ms":@(inputQueueMS.load()),@"host_start_offset_ms":@(hostStartOffsetMS.load()),@"network_route":selectedRoute==2?@"relay":selectedRoute==1?@"direct":@"connecting",@"network_rtt_ms":@(networkRTT.load()),@"network_quality":@(networkQuality.load()),@"audio_engine_started":@(audioStarted),@"minimum_playback_rate":@(playback.minimumRatePPM.load()/1e6),@"maximum_playback_rate":@(playback.maximumRatePPM.load()/1e6),@"received_video_frames":@(streamFrames.load()),@"stream_discontinuities":@(streamGaps.load()),@"recovered_audio_frames":@(recoveredAudio.load()),@"unrecovered_audio_frames":@(unrecoveredAudio.load()),@"received_video_fps":@(sessionFPS.load()),@"displayed_frames":@(displayedFrames),@"skipped_queued_pictures":@(skippedPictures),@"displayed_fps":@(displayedFrames>1?(displayedFrames-1)/std::chrono::duration<double>(lastPicture-firstPicture).count():0),@"drawn_frames":@(view.drawnFrames),@"drawn_fps":@(view.drawnFrames>1?(view.drawnFrames-1)/(view.lastDraw-view.firstDraw):0),@"maximum_draw_gap_ms":@(view.maximumDrawGap*1000),@"maximum_playback_draw_gap_ms":@(view.maximumPlaybackDrawGap*1000),@"playback_draw_stalls":@(view.playbackDrawStalls),@"maximum_ui_tick_gap_ms":@(maximumTickGapMS),@"delayed_ui_ticks":@(delayedTicks),@"display_callbacks":@(displayCallbacks),@"repeated_display_frames":@(repeatedDisplayFrames),@"display_synchronized":@YES,@"display_refresh_hz":@(refreshHz),@"audio_block_ms":@(videoClock.blockDuration()*1000),@"audio_host_lead_ms":@(audioHostLead*1000),@"draw_gaps_over_25ms":@(view.playbackMicrostutters),@"discarded_queued_pictures":@(discardedPictures.load()),@"average_conversion_ms":@(displayedFrames?conversionNS/1e6/displayedFrames:0),@"maximum_conversion_ms":@(maximumConversionNS/1e6),@"rendered_sample_frames":@(playback.rendered.load()),@"underruns":@(playback.underruns.load()),@"backlog_trims":@(playback.trims.load()),@"dropped_sample_frames":@(playback.dropped.load()),@"maximum_buffered_sample_frames":@(playback.maximumBuffered.load())};
    if([config[@"audio_report"] isKindOfClass:NSString.class]){NSData *data=[NSJSONSerialization dataWithJSONObject:d options:NSJSONWritingPrettyPrinted error:nil];[data writeToFile:config[@"audio_report"] atomically:YES];}
   };
   auto lifecycle=[&](){
+   if(inLobby && !done && !closeRequested()){
+    if(lobbyStarted.load()){inLobby=false;showGame();}
+    else if(Clock::now()>=nextReport){diagnostics();nextReport=Clock::now()+std::chrono::milliseconds(250);}
+   }
    liveInput=controller();
-   BOOL waiting=view.picture==nil;connectionArt.hidden=!waiting;brand.hidden=!waiting;connectionLabel.hidden=!waiting;
+   BOOL waiting=view.videoFrame==nil;connectionArt.hidden=!waiting;brand.hidden=!waiting;connectionLabel.hidden=!waiting;
    if(waiting)connectionArt.needsDisplay=YES;
-   if(waiting){std::lock_guard<std::mutex> lock(connectingMutex);NSString *stage=resumeTotal.load()>resumeFrame.load()?[NSString stringWithFormat:@"Restoring multiplayer game… %u / %u frames",resumeFrame.load(),resumeTotal.load()]:ns(connectingStage);connectionLabel.stringValue=[NSString stringWithFormat:@"%@\n\n%@",ns(connectingPlayers),stage];}
+   if(waiting){std::lock_guard<std::mutex> lock(connectingMutex);NSString *stage=resumeTotal.load()>resumeFrame.load()?[NSString stringWithFormat:@"Restoring multiplayer game… %u / %u frames",resumeFrame.load(),resumeTotal.load()]:ns(connectingStage);connectionLabel.stringValue=[NSString stringWithFormat:@"%@\n\n%@\n\n%@",ns(connectingDetails),ns(connectingPlayers),stage];}
 
    if(done || closeRequested()){
     [audio stop];[NSApp stop:nil];
@@ -802,10 +997,10 @@ int main(){@autoreleasepool{
     }
    }
    if(pixels.empty() && displayedFrames)++repeatedDisplayFrames;
-   if(!pixels.empty()){++displayedFrames;lastPicture=Clock::now();if(firstPicture==Clock::time_point{})firstPicture=lastPicture;displayed=frame;auto conversionStart=Clock::now();NSBitmapImageRep *rep=bitmap(pixels,w,h);auto conversionTime=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-conversionStart).count();conversionNS+=conversionTime;maximumConversionNS=std::max(maximumConversionNS,uint64_t(conversionTime));NSImage *image=[[NSImage alloc]initWithSize:NSMakeSize(w,h)];[image addRepresentation:rep];view.picture=image;view.sourceFrame=frame;view.needsDisplay=YES;displayedRole=role;}
+   if(!pixels.empty()){++displayedFrames;lastPicture=Clock::now();if(firstPicture==Clock::time_point{})firstPicture=lastPicture;displayed=frame;auto conversionStart=Clock::now();NXVideoFrame *picture=[NXVideoFrame frameWithPixels:(const uint16_t*)pixels.data() width:w height:h pitch:w];auto conversionTime=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-conversionStart).count();conversionNS+=conversionTime;maximumConversionNS=std::max(maximumConversionNS,uint64_t(conversionTime));view.sourceFrame=frame;view.videoFrame=picture;displayedRole=role;}
    auto uiNow=Clock::now();
    if(uiNow-titleTime>=std::chrono::seconds(1)){double fps=(view.drawnFrames-titleDraws)/std::chrono::duration<double>(uiNow-titleTime).count();titleTime=uiNow;titleDraws=view.drawnFrames;window.title=[NSString stringWithFormat:@"Network Play — %@ — Frame %u — %.1f draw fps · %@ %@%@",ns(displayedRole),displayed,fps,selectedRoute==2?@"Relay":selectedRoute==1?@"Direct":@"Connecting",networkRTT>=0?[NSString stringWithFormat:@"%d ms",networkRTT.load()]:@"",displayedRole=="spectator"?@" · Read-only":(mappedInput?@" · Saved controller settings":@" · Arrows / Z X A S / Q W / Return / Tab")];}
-   if(uiNow>=nextReport){diagnostics();nextReport=uiNow+std::chrono::seconds(5);}
+   if(uiNow>=nextReport){diagnostics();nextReport=uiNow+std::chrono::milliseconds(view.videoFrame==nil?500:5000);}
 
    // Draw here as well as on AppKit's normal display pass: tracking modes
    // may defer that pass while the user holds or resizes the window.

@@ -159,6 +159,7 @@ final class ControlsButtonSetupView: NSView {
     }
     
     func layoutSubviews() {
+        guard sections != nil else { return }
         let width = width
         updateSectionHeightCacheIfNeeded(width: width)
 

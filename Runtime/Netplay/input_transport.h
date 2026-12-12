@@ -33,7 +33,7 @@ public:
  }
  std::vector<Input> receive(const Bytes &bytes,unsigned nextFrame){
   if(bytes.size()<10 || bytes.size()>MaxPacketBytes)throw std::runtime_error("Invalid input bundle size");
-  Reader reader{bytes};unsigned last=reader.get(4),ack=reader.get(4),count=reader.get(2);
+  Reader reader{bytes};unsigned last=static_cast<unsigned>(reader.get(4)),ack=static_cast<unsigned>(reader.get(4)),count=static_cast<unsigned>(reader.get(2));
   if(count>Window || count>last || ack>latest_ || uint64_t(last)>uint64_t(nextFrame)+Window || uint64_t(last)>uint64_t(received_)+Window || bytes.size()!=10+count*2)
    throw std::runtime_error("Invalid input bundle bounds or acknowledgement");
   // A sender cannot legitimately get more than Window beyond our cumulative

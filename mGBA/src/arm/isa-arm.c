@@ -420,9 +420,8 @@ ATTRIBUTE_NOINLINE static void _neutralS(struct ARMCore* cpu, int32_t d) {
 	ARMSetPrivilegeMode(cpu, MODE_SYSTEM);
 
 #define ARM_MS_PRE_load \
-	enum PrivilegeMode privilegeMode; \
+	enum PrivilegeMode privilegeMode = cpu->privilegeMode; \
 	if (!(rs & 0x8000) && rs) { \
-		privilegeMode = cpu->privilegeMode; \
 		ARMSetPrivilegeMode(cpu, MODE_SYSTEM); \
 	}
 

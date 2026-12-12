@@ -32,4 +32,5 @@
 
 OE_EXPORTED_CLASS
 @interface SNESGameCore : OEGameCore
+- (NSData *)portableCheckpointWithError:(NSError **)error;
 @end

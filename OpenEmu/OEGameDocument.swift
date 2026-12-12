@@ -1454,8 +1454,8 @@ final class OEGameDocument: NSDocument {
         if retroAchievementsWindowController == nil {
             let viewController = RetroAchievementsGameViewController(document: self)
             let window = NSWindow(contentViewController: viewController)
-            window.title = NSLocalizedString("Achievements", comment: "RetroAchievements game window title")
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.nxCenteredTitle(NSLocalizedString("Achievements", comment: "RetroAchievements game window title"))
             window.isReleasedWhenClosed = false
             window.setContentSize(NSSize(width: 680, height: 520))
             window.minSize = NSSize(width: 520, height: 360)

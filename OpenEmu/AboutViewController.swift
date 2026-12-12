@@ -95,7 +95,7 @@ final class AboutViewController: NSViewController {
         window.styleMask.remove(.fullSizeContentView)
         window.titlebarAppearsTransparent = false
         window.titleVisibility = .visible
-        window.title = "About OpenEmu-NX"
+        window.nxCenteredTitle("About OpenEmu-NX")
         window.setContentSize(NSSize(width: 680, height: 440))
     }
     @objc private func openProject() { open(AppDelegate.websiteAddress) }

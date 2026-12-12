@@ -2096,6 +2096,19 @@ static MDFN_COLD void Cleanup(void)
  cdifs = NULL;
 }
 
+// OpenEmu-NX TV frontend extension: materialize current memory cards for an explicit save.
+#ifdef NX_TV_MEDNAFEN
+void NXTV_FlushMemoryCards()
+{
+ if(!FIO || psf_loader) return;
+ for(unsigned i=0;i<2;i++)
+ {
+  char ext[64]; trio_snprintf(ext,sizeof(ext),"%u.mcr",i);
+  FIO->NXTV_SnapshotMemcard(i,MDFN_MakeFName(MDFNMKF_SAV,0,ext));
+ }
+}
+#endif
+
 static MDFN_COLD void CloseGame(void)
 {
  if(!psf_loader)

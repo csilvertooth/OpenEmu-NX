@@ -1,3 +1,7 @@
+# 0.1.8 (126)
+
+Guests connect automatically when the host starts a lobby game. Manage individual save states from the Mac library.
+
 # 0.1.8 Beta 3
 
 An updated library and multiplayer experience for OpenEmu-NX.

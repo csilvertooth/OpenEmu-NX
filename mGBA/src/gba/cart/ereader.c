@@ -376,7 +376,7 @@ void GBACartEReaderScan(struct GBACartEReader* ereader, const void* data, size_t
 	bool bitmap = false;
 	bool reducedHeader = false;
 	size_t blocks;
-	int base;
+	int base = 0;
 	switch (size) {
 	// Raw sizes
 	case 2076:

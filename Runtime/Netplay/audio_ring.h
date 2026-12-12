@@ -13,13 +13,15 @@ class AudioRing {
  std::array<std::array<int16_t,2>,capacity> samples{};
  std::atomic<uint64_t> written{0},read{0};
  std::atomic<bool> adaptive{true};
+ std::atomic<double> clockRate{1};
  double fraction=0,rate=1;
  bool playing=false; // consumer only
 public:
+ void setClockRate(double value){clockRate.store(std::clamp(value,0.997,1.003),std::memory_order_relaxed);}
  void setWatcher(bool watcher){adaptive.store(watcher,std::memory_order_relaxed);prebuffer.store(watcher?8010:1068,std::memory_order_relaxed);highWater.store(watcher?12816:6408,std::memory_order_relaxed);}
- // Player video has its own clock, so this extra frame of audio reserve
+ // Player video has its own clock, so this audio-only reserve
  // does not delay steering or picture presentation.
- void setRollbackPlayer(){setWatcher(false);prebuffer.store(1602,std::memory_order_relaxed);}
+ void setRollbackPlayer(){setWatcher(false);prebuffer.store(2136,std::memory_order_relaxed);}
  std::atomic<uint64_t> underruns{0},trims{0},dropped{0},rendered{0},maximumBuffered{0},minimumRatePPM{1000000},maximumRatePPM{1000000};
  uint64_t push(const int16_t *pcm,unsigned frames){
   auto w=written.load(std::memory_order_relaxed),r=read.load(std::memory_order_acquire);
@@ -32,17 +34,18 @@ public:
   auto maximum=maximumBuffered.load(std::memory_order_relaxed);if(available>maximum)maximumBuffered.store(available,std::memory_order_relaxed);
   if(available>highWater.load(std::memory_order_relaxed)){r=w-prebuffer.load(std::memory_order_relaxed);available=w-r;trims.fetch_add(1,std::memory_order_relaxed);}
   auto target=prebuffer.load(std::memory_order_relaxed);
-  if(!playing && available>=target){playing=true;fraction=0;rate=1;}
+  if(!playing && available>=target){playing=true;fraction=0;rate=clockRate.load(std::memory_order_relaxed);}
+  if(!adaptive.load(std::memory_order_relaxed))rate=clockRate.load(std::memory_order_relaxed);
   // Device and emulation clocks are independent. A bounded, smoothed rate
   // correction keeps modest host slowdown from draining the watcher buffer.
   // This changes presentation only; deterministic emulation is untouched.
   if(playing && adaptive.load(std::memory_order_relaxed)){
    double desired=std::clamp(1.0+(double(available)-double(target))/(double(target)*20.0),0.99,1.01);
    rate+=(desired-rate)*0.05;
-   uint64_t ppm=uint64_t(rate*1000000);
-   if(ppm<minimumRatePPM.load(std::memory_order_relaxed))minimumRatePPM.store(ppm,std::memory_order_relaxed);
-   if(ppm>maximumRatePPM.load(std::memory_order_relaxed))maximumRatePPM.store(ppm,std::memory_order_relaxed);
   }
+  uint64_t ppm=uint64_t(rate*1000000);
+  if(ppm<minimumRatePPM.load(std::memory_order_relaxed))minimumRatePPM.store(ppm,std::memory_order_relaxed);
+  if(ppm>maximumRatePPM.load(std::memory_order_relaxed))maximumRatePPM.store(ppm,std::memory_order_relaxed);
   unsigned count=0;uint64_t consumed=0;
   if(playing)for(;count<frames;count++){
    if(consumed+1>=available)break;

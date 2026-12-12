@@ -81,6 +81,8 @@ final class LibraryGamesViewController: NSSplitViewController {
     private var collectionController: GamesCollectionControlling!
     private let contentPane = NSViewController()
     private var displayedController: NSViewController?
+    var multiplayerBrowser: NXMultiplayerSavesViewController? { displayedController as? NXMultiplayerSavesViewController }
+    private var gameControls: [NSView] = []
     private var detailGame: OEDBGame? { didSet { designBack.isHidden = detailGame == nil } }
     private let designBack = NXDesignButton(title: "Back", target: nil, action: nil)
     private let designSearch = NSSearchField()
@@ -103,6 +105,7 @@ final class LibraryGamesViewController: NSSplitViewController {
         search.sendsSearchStringImmediately = true; search.target = self; search.action = #selector(self.search(_:))
         search.widthAnchor.constraint(equalToConstant: 190).isActive = true
         let spacer = NSView(); spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        gameControls = [grid, list, search]
         let controls = NSStackView(views: [back, breadcrumb, spacer, grid, list, search]); controls.spacing = 16; controls.alignment = .centerY
         controls.translatesAutoresizingMaskIntoConstraints = false; header.addSubview(controls)
         for child in [header, contentBody] { child.translatesAutoresizingMaskIntoConstraints = false; contentPane.view.addSubview(child) }
@@ -110,6 +113,7 @@ final class LibraryGamesViewController: NSSplitViewController {
     }
 
     private func display(_ controller: NSViewController) {
+        for control in gameControls { control.isHidden = controller !== collectionController && detailGame == nil }
         guard displayedController !== controller else { return }
         displayedController?.view.removeFromSuperview()
         displayedController?.removeFromParent()
@@ -130,6 +134,7 @@ final class LibraryGamesViewController: NSSplitViewController {
     func showCategory(_ category: LibraryController.Category, contentController: NSViewController?) {
         _ = view
         detailGame = nil
+        breadcrumb.stringValue = "Library / " + SidebarDestinationItem(category: category).sidebarName
         display(contentController ?? collectionController)
     }
 
@@ -140,6 +145,9 @@ final class LibraryGamesViewController: NSSplitViewController {
 
     private func showLibrary() {
         detailGame = nil
+        if let item = sidebarController.selectedSidebarItem {
+            breadcrumb.stringValue = "Library / " + item.sidebarName
+        }
         display(collectionController)
         collectionController.performSearch(designSearch.stringValue)
     }
@@ -203,6 +211,30 @@ final class LibraryGamesViewController: NSSplitViewController {
         }
     }
     
+    #if DEBUG
+    // IKImageBrowserView draws into a separate layer. Capture the native list
+    // for deterministic AppKit snapshots, then restore the original mode.
+    func captureLibrary(in directory: URL) throws {
+        guard let window = view.window, displayedController === collectionController,
+              !collectionController.isBlankSlate else {
+            try view.window?.writeReviewImage("library", in: directory)
+            return
+        }
+        let grid = collectionController.isGridView
+        if grid { collectionController.showListView() }
+        defer { if grid { collectionController.showGridView() } }
+        try window.writeReviewImage("library", in: directory)
+        if let legacy = collectionController as? OEGameCollectionViewController,
+           let scroll = legacy.view.subviews.first as? NSScrollView,
+           let table = scroll.documentView as? NSTableView, table.numberOfRows > 0,
+           let game = table.dataSource?.tableView?(table, objectValueFor: nil, row: 0) as? OEDBGame {
+            showSelectedGameDetails(game)
+            defer { showLibrary() }
+            try window.writeReviewImage("game-details", in: directory)
+        }
+    }
+    #endif
+
     private func assignDatabase() {
         sidebarController.database = database
         collectionController.use(database: database)
@@ -352,9 +384,8 @@ final class LibraryGamesViewController: NSSplitViewController {
             return
         }
         if let destination = sidebarController.selectedSidebarItem as? SidebarDestinationItem {
-            if let library = parent as? LibraryController, library.selectedCatagory != destination.category {
-                library.selectedCatagory = destination.category
-            }
+            // Multiplayer Saves shares the shell without changing the last category.
+            (parent as? LibraryController)?.selectedCatagory = destination.category
             return
         }
         guard let selectedItem = sidebarController.selectedSidebarItem,
@@ -364,7 +395,6 @@ final class LibraryGamesViewController: NSSplitViewController {
         }
         showLibrary()
         collectionController.representedObject = collection
-        breadcrumb.stringValue = "Library / " + selectedItem.sidebarName
         
         // For empty collections of disc-based games, display an alert to compel the user to read the disc-importing guide.
         // Delay disc alert by 200 ms to allow navigating past disc-based systems with arrow keys in the sidebar without triggering the alert.

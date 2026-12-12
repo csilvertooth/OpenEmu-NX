@@ -18,8 +18,10 @@
 	<string>BNDL</string>
 	<key>CFBundleSignature</key>
 	<string>????</string>
+	<key>NXSNESCheckpointVersion</key>
+	<integer>1</integer>
 	<key>CFBundleVersion</key>
-	<string>1.63.6</string>
+	<string>1.63.7</string>
 	<key>NSPrincipalClass</key>
 	<string>OEGameCoreController</string>
 	<key>OEGameCoreClass</key>

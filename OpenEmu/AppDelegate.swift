@@ -152,6 +152,16 @@ class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
             UserDefaults.standard.removeObject(forKey: OEGameCoreManagerModePreferenceKey)
         #endif
         
+        #if DEBUG
+        // A private build shares the existing library. Respect an explicit Debug override,
+        // but avoid repeating setup for a library already configured by the regular app.
+        if Bundle.main.bundleIdentifier == "net.azimuthsystems.OpenEmuNX.debug",
+           FileManager.default.fileExists(atPath: libraryDirectory.appendingPathComponent("Library.storedata").path),
+           UserDefaults.standard.persistentDomain(forName: "net.azimuthsystems.OpenEmuNX")?[SetupAssistant.hasFinishedKey] as? Bool == true {
+            UserDefaults.standard.register(defaults: [SetupAssistant.hasFinishedKey: true])
+        }
+        #endif
+
         // Register defaults.
         UserDefaults.standard.register(defaults: [
             OELibraryDatabase.defaultDatabasePathKey: path,
@@ -185,6 +195,7 @@ class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
         // Must precede registerClass(): that call enumerates the Cores folder and
         // caches the result for the rest of the launch, so a stub deleted after it
         // would stay in the in-memory plugin list until the next restart.
+        installPortableSNESCoreIfNeeded()
         removeOrphanedRetroArchPlugins()
 
         OECorePlugin.registerClass()
@@ -194,6 +205,31 @@ class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
         OEVersionMigrationController.default.addMigratorTarget(self, selector: #selector(migrationRemoveCoreDefaults), forVersion: "2.0.3")
     }
     
+    /// A private app update carries the qualified SNES reader with it. Never
+    /// replace a newer/custom core, and retain the previous signed bundle intact.
+    private func installPortableSNESCoreIfNeeded() {
+        guard let plugins=Bundle.main.builtInPlugInsURL else{return}
+        let source=plugins.appendingPathComponent("Cores/SNES9x.oecoreplugin")
+        guard let shipped=Bundle(url:source),shipped.bundleIdentifier=="org.openemu.SNES9x",
+              shipped.object(forInfoDictionaryKey:"NXSNESCheckpointVersion") as? Int==1,
+              let version=shipped.object(forInfoDictionaryKey:"CFBundleVersion") as? String else{return}
+        let fm=FileManager.default,cores=URL.oeApplicationSupportDirectory.appendingPathComponent("Cores"),destination=cores.appendingPathComponent("SNES9x.oecoreplugin")
+        if let installed=Bundle(url:destination) {
+            guard installed.bundleIdentifier==shipped.bundleIdentifier,
+                  let old=installed.object(forInfoDictionaryKey:"CFBundleVersion") as? String else{return}
+            if installed.object(forInfoDictionaryKey:"NXSNESCheckpointVersion") as? Int==1 && version.compare(old,options:.numeric) != .orderedDescending{return}
+            guard old=="1.63.6",version.compare(old,options:.numeric) == .orderedDescending else{return}
+        }else if fm.fileExists(atPath:destination.path){return}
+        let staging=cores.appendingPathComponent(".SNES-update-"+UUID().uuidString)
+        let backup=URL.oeApplicationSupportDirectory.appendingPathComponent("Core Backups").appendingPathComponent(UUID().uuidString).appendingPathComponent("SNES9x.oecoreplugin")
+        do {
+            try fm.createDirectory(at:cores,withIntermediateDirectories:true)
+            try fm.copyItem(at:source,to:staging)
+            if fm.fileExists(atPath:destination.path){try fm.createDirectory(at:backup.deletingLastPathComponent(),withIntermediateDirectories:true);try fm.moveItem(at:destination,to:backup)}
+            do{try fm.moveItem(at:staging,to:destination)}catch{if fm.fileExists(atPath:backup.path){try? fm.moveItem(at:backup,to:destination)};throw error}
+        }catch{try? fm.removeItem(at:staging);NSLog("Portable SNES core update was deferred: %@",error.localizedDescription)}
+    }
+
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
@@ -1304,6 +1340,7 @@ extension AppDelegate: NSMenuDelegate {
         NXDataMigration.observePreferences()
         NetworkPlayController.shared.installMenu()
         NXROMHackController.shared.installMenu()
+        NXTVLibraryController.shared.installMenu()
         // Get the “Customize Touch Bar…” menu to display in the View menu.
         NSApp.isAutomaticCustomizeTouchBarMenuItemEnabled = true
         
@@ -1416,6 +1453,22 @@ extension AppDelegate: NSMenuDelegate {
             startupQueueItem()
         }
         startupQueue.removeAll()
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--nx-ui-snapshots") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let window = self?.mainWindowController.window, window.isVisible,
+                      GameDocumentController.shared.gameDocuments.isEmpty else { return }
+                let folder = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("UI-" + UUID().uuidString)
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                            attributes: [.posixPermissions: 0o700])
+                    try self?.mainWindowController.captureLibrary(in: folder)
+                    try NetworkPlayController.shared.captureNetworkViews(in: folder)
+                    try NXTVLibraryController.shared.captureManager(in: folder)
+                } catch { NSLog("Native UI snapshot failed: %@", error.localizedDescription) }
+            }
+        }
+        #endif
     }
     
     func openPreferencePane(_ notification: Notification) {
@@ -1644,3 +1697,22 @@ final class NXUpdaterController: NSObject {
         controller.checkForUpdates(sender)
     }
 }
+
+#if DEBUG
+extension NSWindow {
+    /// Render only this application's own AppKit hierarchy for local regression review.
+    @MainActor func writeReviewImage(_ name: String, in directory: URL) throws {
+        guard let contentView else { throw CocoaError(.fileWriteUnknown) }
+        let wasVisible = isVisible
+        if !wasVisible { orderFront(nil) }
+        defer { if !wasVisible { orderOut(nil) } }
+        contentView.layoutSubtreeIfNeeded()
+        displayIfNeeded()
+        let root = contentView.superview ?? contentView
+        guard let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds) else { throw CocoaError(.fileWriteUnknown) }
+        root.cacheDisplay(in: root.bounds, to: bitmap)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+        try png.write(to: directory.appendingPathComponent(name + ".png"), options: .withoutOverwriting)
+    }
+}
+#endif

@@ -92,9 +92,9 @@
                                     </constraints>
                                     <textFieldCell key="cell" controlSize="small" sendsActionOnEndEditing="YES" state="on" id="318">
                                         <font key="font" metaFont="smallSystem"/>
-                                        <string key="title">OpenEmu Silicon is a native Apple Silicon port of the original OpenEmu — rebuilt so every emulation core runs directly on your M-series Mac with no Rosetta translation layer required.
+                                        <string key="title">OpenEmu-NX brings your games, controllers and save states together in one library on Apple silicon.
 
-This setup will install the system cores you need to start playing. Cores are modular plugins — one per system — and you can add or remove them anytime from Preferences.</string>
+Choose the emulator cores you want to install. You can add or remove cores later in Settings → Cores.</string>
                                         <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
                                         <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                     </textFieldCell>

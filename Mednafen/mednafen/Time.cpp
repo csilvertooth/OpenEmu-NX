@@ -27,6 +27,10 @@
  #include <mednafen/win32-common.h>
 #endif
 
+#ifdef NX_TV_MEDNAFEN
+#include <chrono>
+#endif
+
 namespace Mednafen
 {
 
@@ -202,6 +206,9 @@ int64 MonoUS(void)
  {
   return (int64)1000 * (timeGetTime() - tgt_base);
  }
+#elif defined(NX_TV_MEDNAFEN)
+ // OpenEmu-NX TV: monotonic time for CD reads and core worker coordination.
+ return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     // OpenEmu workaround 10.11 missing clock_gettime()
     // this code is still unused by our port (i hope :P)
 // #else

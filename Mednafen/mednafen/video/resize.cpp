@@ -57,7 +57,7 @@ namespace Mednafen
 bool MDFN_ResizeSurface(const MDFN_Surface *src, const MDFN_Rect *src_rect, const int32 *LineWidths, MDFN_Surface *dest, const MDFN_Rect *dest_rect)
 {
  double src_x_inc, src_y_inc;
- double src_x, src_y;
+ double src_x = src_rect->x, src_y;
  uint32 *pixels = src->pixels;
  uint32 x_ip_limit, y_ip_limit;
 

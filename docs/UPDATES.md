@@ -5,7 +5,7 @@ https://raw.githubusercontent.com/csilvertooth/OpenEmu-NX/main/appcast.xml
 
 Update installers are hosted in this repository's GitHub Releases. The app checks automatically and asks before installation by default. Users can also use Check for Updates. Versions through 0.1.3 had their updater disabled and need a one-time manual installation of 0.1.4 or newer.
 
-The current feed is for testing builds. A GitHub prerelease label does not exclude an update from Sparkle: any version intentionally included in this feed can be offered to users.
+The signed feed includes public Mac releases. A GitHub prerelease label does not exclude an update from Sparkle: any version intentionally included in this feed can be offered to users.
 
 ## Signing
 

@@ -1,14 +1,18 @@
 ![OpenEmu-NX — Classic games. Together.](docs/assets/openemu-nx-banner.svg?v=swirl-1)
 
 <p align="center">
-  <a href="https://github.com/csilvertooth/OpenEmu-NX/releases"><img alt="Beta release" src="https://img.shields.io/github/v/release/csilvertooth/OpenEmu-NX?include_prereleases&amp;style=flat-square&amp;color=9567ed" /></a>
+  <a href="https://github.com/csilvertooth/OpenEmu-NX/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/csilvertooth/OpenEmu-NX?include_prereleases&amp;style=flat-square&amp;color=9567ed" /></a>
   <img alt="Apple Silicon · macOS 14+ for netplay" src="https://img.shields.io/badge/netplay-Apple%20Silicon%20%C2%B7%20macOS%2014%2B-36aadd?style=flat-square" />
   <a href="docs/THIRD_PARTY.md"><img alt="Built on open-source projects" src="https://img.shields.io/badge/built%20on-open%20source-64748b?style=flat-square" /></a>
 </p>
 
-OpenEmu-NX is a Mac-first "netplay" like fork of [OpenEmu-Silicon](https://github.com/OpenEmu-Silicon/OpenEmu-Silicon), built on [OpenEmu](https://github.com/OpenEmu/OpenEmu). It keeps the imported game library and native Mac interface while adding shared play.
+OpenEmu-NX is a Mac fork of [OpenEmu-Silicon](https://github.com/OpenEmu-Silicon/OpenEmu-Silicon), built on [OpenEmu](https://github.com/OpenEmu/OpenEmu). It keeps the imported game library and native Mac interface while adding shared play.
 
-This is a beta release. Network Play supports experimental **two-player SNES games and ROM hacks**, with matching game files verified by SHA-256. Hosts can optionally share the ROM with an admitted player who confirms ownership; spectators cannot download. Local emulation retains the upstream core architecture; Network Play uses a separate portable Snes9x runtime. Broader core support does not imply netplay support for those systems.
+**[Download OpenEmu-NX 0.1.8 for Apple Silicon Macs](https://github.com/csilvertooth/OpenEmu-NX/releases/download/v0.1.8/OpenEmu-NX-0.1.8.dmg)** (macOS 14 or later).
+
+**tvOS coming soon.**
+
+Network Play includes experimental support for **SNES games and ROM hacks**, with matching game files verified by SHA-256. Hosts can optionally share the ROM with an admitted player who confirms ownership; spectators cannot download. Local emulation retains the upstream core architecture; SNES Network Play uses a separate portable Snes9x runtime. Broader core support does not imply netplay support for those systems.
 
 ## Network Play
 
@@ -33,7 +37,7 @@ The current network helper requires an Apple Silicon Mac on macOS 14 or newer. R
 
 ## Get started
 
-See [testing and network play](docs/TESTING.md), [build instructions](docs/BUILDING.md), and [architecture](docs/ARCHITECTURE.md). Release packages, when published, will appear under [OpenEmu-NX Releases](https://github.com/csilvertooth/OpenEmu-NX/releases).
+See [Direct Connect](docs/HOSTING.md), [testing and network play](docs/TESTING.md), [build instructions](docs/BUILDING.md), and [architecture](docs/ARCHITECTURE.md). Find downloads under [OpenEmu-NX Releases](https://github.com/csilvertooth/OpenEmu-NX/releases).
 
 Starting with 0.1.4, the app checks this repository's signed update feed. Downloads and feed metadata are verified with the NX public key; installation asks for confirmation by default. Builds through 0.1.3 need a one-time manual installation. Core updates use their existing upstream channels. See [update publishing](docs/UPDATES.md).
 
@@ -43,7 +47,7 @@ OpenEmu-NX has its own data folder and app identity. Existing OpenEmu data can b
 
 ## Future releases
 
-The roadmap includes **tvOS (Apple TV), iOS/iPadOS, Windows, and Raspberry Pi**. These are future planning targets, not currently supported releases or promised delivery dates. See the [future release roadmap](docs/ROADMAP.md).
+See the [roadmap](docs/ROADMAP.md) for future platforms.
 
 ## Project scope
 

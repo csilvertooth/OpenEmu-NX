@@ -123,11 +123,101 @@ final class PrefControlsController: NSViewController {
         }
     }
     
+    // Both Settings and the Network Play sheet use the nib's live menus,
+    // binding views and controller hit targets. Only the sheet needs Done.
+    var doneButton: NXDesignButton?
+
+    private func installControlsLayout() {
+        guard let pad = controllerContainerView, let scroll = controlsSetupView.enclosingScrollView,
+              let console = consolesPopupButton, let input = inputPopupButton,
+              let player = playerPopupButton else { return }
+        let menus = [("Console", console), ("Input", input), ("Player", player)]
+        for (_, menu) in menus { menu.removeFromSuperview() }
+        scroll.removeFromSuperview()
+        for child in view.subviews where child !== pad { child.removeFromSuperview() }
+        pad.translatesAutoresizingMaskIntoConstraints = true
+        pad.autoresizingMask = []
+        view.setFrameSize(viewSize)
+        pad.frame = NSRect(x: 0, y: 0, width: 500, height: 500)
+        let pane = NXDesignBackground(color: NXDesign.sidebar)
+        pane.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(pane)
+        // Settings animates through intermediate tab sizes. Derive all right
+        // edges from the actual pane instead of growing nested autoresizing masks.
+        let split = pane.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 500)
+        split.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            split, pane.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            pane.topAnchor.constraint(equalTo: view.topAnchor),
+            pane.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            pane.widthAnchor.constraint(greaterThanOrEqualToConstant: 280)
+        ])
+        for (index, entry) in menus.enumerated() {
+            let (caption, menu) = entry
+            let label = NSTextField(labelWithString: caption)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            menu.translatesAutoresizingMaskIntoConstraints = false
+            menu.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            menu.setAccessibilityLabel(caption)
+            pane.addSubview(label)
+            pane.addSubview(menu)
+            NSLayoutConstraint.activate([
+                label.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 16),
+                label.centerYAnchor.constraint(equalTo: menu.centerYAnchor),
+                menu.topAnchor.constraint(equalTo: pane.topAnchor, constant: 18 + CGFloat(index * 36)),
+                menu.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 80),
+                menu.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -18)
+            ])
+        }
+        console.nextKeyView = input
+        input.nextKeyView = player
+        player.nextKeyView = controlsSetupView
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.appearance = NSAppearance(named: .darkAqua)
+        pane.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: pane.topAnchor, constant: 130),
+            scroll.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 14),
+            scroll.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -14),
+            scroll.bottomAnchor.constraint(equalTo: pane.bottomAnchor, constant: doneButton == nil ? -14 : -64)
+        ])
+        if let doneButton {
+            doneButton.translatesAutoresizingMaskIntoConstraints = false
+            pane.addSubview(doneButton)
+            NSLayoutConstraint.activate([
+                doneButton.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: -16),
+                doneButton.bottomAnchor.constraint(equalTo: pane.bottomAnchor, constant: -13)
+            ])
+        }
+    }
+
+    #if DEBUG
+    func checkControlBounds(in window: NSWindow) throws {
+        guard let content = window.contentView, view.window === window,
+              let scroll = controlsSetupView.enclosingScrollView,
+              consolesPopupButton.frame.minY > inputPopupButton.frame.minY,
+              inputPopupButton.frame.minY > playerPopupButton.frame.minY else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let controls: [NSView] = [consolesPopupButton, inputPopupButton, playerPopupButton, scroll]
+        for control in controls {
+            let frame = control.convert(control.bounds, to: content)
+            guard frame.width > 0, frame.height > 0, content.bounds.contains(frame),
+                  frame.maxX <= content.bounds.maxX - 10 else { throw CocoaError(.fileWriteUnknown) }
+        }
+        guard controlsSetupView.frame.width <= scroll.contentSize.width + 1,
+              controlsSetupView.visibleRect.maxY >= controlsSetupView.bounds.maxY - 1 else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+    #endif
+
     override func viewDidLoad() {
         super.viewDidLoad()
         
         (view as? BackgroundImageView)?.designBackground = NXDesign.background
         view.appearance = NSAppearance(named: .darkAqua)
+        installControlsLayout()
         controlsSetupView.target = self
         controlsSetupView.action = #selector(changeInputControl(_:))
         
@@ -149,22 +239,8 @@ final class PrefControlsController: NSViewController {
         
         CATransaction.setDisableActions(true)
         changeSystem(consolesPopupButton)
+        view.layoutSubtreeIfNeeded()
         CATransaction.commit()
-        
-        if OEAppearance.controlsPrefs == .wood {
-            let gradient = CAGradientLayer()
-            let topColor = NSColor(deviceWhite: 0, alpha: 0.3)
-            let bottomColor = NSColor(deviceWhite: 0, alpha: 0)
-            gradient.colors = [bottomColor.cgColor, topColor.cgColor]
-            
-            gradientOverlay.layer? = gradient
-            
-            controlsSetupView.enclosingScrollView?.appearance = NSAppearance(named: .aqua)
-        }
-        else if OEAppearance.controlsPrefs == .woodVibrant {
-            veView.blendingMode = .withinWindow
-            veView.state = .active
-        }
         
         controllerView?.wantsLayer = true
         
@@ -181,16 +257,34 @@ final class PrefControlsController: NSViewController {
         controlsSetupView.layoutSubviews()
     }
     
-    override func viewDidLayout() {
-        super.viewDidLayout()
-        
-        // Fixes an issue where, if the controls pane isn't already the default selected pane on launch and the user manually selects the controls pane, the "Gameplay Buttons" ControlsSectionTitleView has a visible "highlight" artifact until the scroll view gets scrolled.
+    private var lastBindingViewport = NSSize.zero
+
+    private func showFirstBinding() {
+        guard let scroll = controlsSetupView.enclosingScrollView else { return }
+        controlsSetupView.layoutSubviews()
+        lastBindingViewport = scroll.contentSize
+        let top = max(0, controlsSetupView.bounds.height - scroll.contentSize.height)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: top))
+        scroll.reflectScrolledClipView(scroll.contentView)
         controlsSetupView.layoutSubviews()
     }
-    
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        // The Settings tab transition changes the viewport after changeSystem.
+        // A normal scroll must not reset the user's current position.
+        if selectedKey == nil, let scroll = controlsSetupView.enclosingScrollView,
+           scroll.contentSize != lastBindingViewport {
+            showFirstBinding()
+        } else {
+            controlsSetupView.layoutSubviews()
+        }
+    }
+
     override func viewDidAppear() {
         super.viewDidAppear()
-        
+        if selectedKey == nil { showFirstBinding() }
+
         if view.window?.isKeyWindow ?? false {
             setUpEventMonitor()
         }
@@ -377,6 +471,13 @@ final class PrefControlsController: NSViewController {
         newControllerView.target = self
         newControllerView.action = #selector(changeInputControl(_:))
         
+        if controllerView == nil {
+            controllerContainerView.addSubview(newControllerView)
+            controllerView = newControllerView
+            controlsSetupView.layoutSubviews()
+            return
+        }
+
         // Setup animation that transitions the old controller image out
         let pathTransitionOut = CGMutablePath()
         pathTransitionOut.move(to: CGPoint(x: 0, y: 0))
@@ -465,7 +566,7 @@ final class PrefControlsController: NSViewController {
         preferenceView.frame = rect
         
         if let scrollView = controlsSetupView.enclosingScrollView {
-            controlsSetupView.setFrameOrigin(NSPoint(x: 0, y: scrollView.frame.size.height - rect.size.height))
+            showFirstBinding()
             
             if controlsSetupView.frame.size.height <= scrollView.frame.size.height {
                 scrollView.verticalScrollElasticity = .none
@@ -744,13 +845,7 @@ extension PrefControlsController: PreferencePane {
     
     var panelTitle: String { "Controls" }
     
-    var viewSize: NSSize {
-        if OEAppearance.controlsPrefs == .wood {
-            return NSSize(width: 755, height: 450)
-        } else {
-            return view.fittingSize
-        }
-    }
+    var viewSize: NSSize { NSSize(width: 824, height: 510) }
 }
 
 /// Wraps an ``OEHIDEvent`` to customise the ``Hashable`` and ``Equatable``

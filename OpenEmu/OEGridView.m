@@ -107,9 +107,9 @@ NSString *const OEImageBrowserGroupSubtitleKey = @"OEImageBrowserGroupSubtitleKe
     IKImageBrowserLayoutManager *layoutManager = [self layoutManager];
 
     [layoutManager setCellMargin:CGSizeMake(35, 35)];
-    [layoutManager setMargin:CGSizeMake(0, 35)];
+    [layoutManager setMargin:CGSizeMake(0, 8)];
     [layoutManager setAlignLeftForSingleRow:NO];
-    [layoutManager setAutomaticallyMinimizeRowMargin:NO];
+    [layoutManager setAutomaticallyMinimizeRowMargin:YES];
 
     _fieldEditor = [[OEGridViewFieldEditor alloc] initWithFrame:NSMakeRect(50, 50, 50, 50)];
     [self addSubview:_fieldEditor];

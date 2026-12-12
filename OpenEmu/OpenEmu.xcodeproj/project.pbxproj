@@ -75,6 +75,8 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		F09100000000000000000012 /* NXTVLibraryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F09100000000000000000002 /* NXTVLibraryController.swift */; };
+		F09100000000000000000011 /* NXDeviceLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = F09100000000000000000001 /* NXDeviceLink.swift */; };
 		F05000000000000000000001 /* NetplayCompatibility.json in Resources */ = {isa = PBXBuildFile; fileRef = F05000000000000000000002; };
 		F03000000000000000000011 /* NXROMHackController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F03000000000000000000001 /* NXROMHackController.swift */; };
 		F03000000000000000000010 /* NXROMPatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = F03000000000000000000000 /* NXROMPatch.swift */; };
@@ -1153,6 +1155,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F09100000000000000000002 /* NXTVLibraryController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NXTVLibraryController.swift; sourceTree = "<group>"; };
+		F09100000000000000000001 /* NXDeviceLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NXDeviceLink.swift; sourceTree = "<group>"; };
 		F05000000000000000000002 /* NetplayCompatibility.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = NetplayCompatibility.json; sourceTree = "<group>"; };
 		F03000000000000000000001 /* NXROMHackController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NXROMHackController.swift; sourceTree = "<group>"; };
 		F03000000000000000000000 /* NXROMPatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NXROMPatch.swift; sourceTree = "<group>"; };
@@ -3078,6 +3082,8 @@
 				8F3A184D2860B5D9008A7AC9 /* OELibraryDatabase+Moving.swift */,
 				8F4198AF25B68B7500A7F0BE /* OELibraryDatabase+Maintenance.swift */,
 				F03000000000000000000000 /* NXROMPatch.swift */,
+				F09100000000000000000001 /* NXDeviceLink.swift */,
+				F09100000000000000000002 /* NXTVLibraryController.swift */,
 				F03000000000000000000001 /* NXROMHackController.swift */,
 				83199721142741790068C865 /* ROMImporter.swift */,
 				8356AEF115DA703100AA6B44 /* ImportOperation.swift */,
@@ -6516,6 +6522,8 @@
 				05644A4823331EA90033576F /* AboutViewController.swift in Sources */,
 				5A9606E81C0BCD350089B494 /* NSImage+DrawingAdditions.swift in Sources */,
 				F03000000000000000000010 /* NXROMPatch.swift in Sources */,
+				F09100000000000000000011 /* NXDeviceLink.swift in Sources */,
+				F09100000000000000000012 /* NXTVLibraryController.swift in Sources */,
 				F03000000000000000000011 /* NXROMHackController.swift in Sources */,
 				83199722142741790068C865 /* ROMImporter.swift in Sources */,
 				83507247142F6029005D9033 /* ControllerImageView.swift in Sources */,
@@ -8601,12 +8609,12 @@
 				INSTALL_PATH = /Applications;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"@loader_path/../Frameworks",
-					/Library/Frameworks,
-					"~/Library/Frameworks",
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 1.4.0;
+				NX_APP_VERSION = 0.1.8-beta.3-tv-netplay-test.47;
+				NX_APP_BUILD = 125;
+				MARKETING_VERSION = "$(NX_APP_VERSION)";
 				PRODUCT_BUNDLE_IDENTIFIER = net.azimuthsystems.OpenEmuNX.debug;
 				PRODUCT_NAME = OpenEmu;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited)";
@@ -8651,7 +8659,9 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				MARKETING_VERSION = 1.4.0;
+				NX_APP_VERSION = 0.1.8;
+				NX_APP_BUILD = 126;
+				MARKETING_VERSION = "$(NX_APP_VERSION)";
 				PRODUCT_BUNDLE_IDENTIFIER = net.azimuthsystems.OpenEmuNX;
 				PRODUCT_NAME = OpenEmu;
 				SWIFT_OBJC_BRIDGING_HEADER = "OpenEmu-Bridging-Header.h";

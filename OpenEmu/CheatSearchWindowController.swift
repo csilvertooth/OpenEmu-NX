@@ -36,7 +36,7 @@ final class CheatSearchWindowController: NSWindowController {
             backing: .buffered,
             defer: true
         )
-        window.title = NSLocalizedString("Cheat Search", comment: "Cheat Search window title")
+        window.nxCenteredTitle(NSLocalizedString("Cheat Search", comment: "Cheat Search window title"))
         window.isReleasedWhenClosed = false
         window.setFrameAutosaveName("CheatSearchWindow")
         window.minSize = NSSize(width: 520, height: 380)

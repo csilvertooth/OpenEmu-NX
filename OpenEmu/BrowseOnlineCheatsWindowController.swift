@@ -44,7 +44,7 @@ final class BrowseOnlineCheatsWindowController: NSWindowController, NSWindowDele
             backing: .buffered,
             defer: true
         )
-        window.title = NSLocalizedString("Browse Online Cheats", comment: "Browse online cheats window title")
+        window.nxCenteredTitle(NSLocalizedString("Browse Online Cheats", comment: "Browse online cheats window title"))
         window.isReleasedWhenClosed = false
         window.setFrameAutosaveName("BrowseOnlineCheatsWindow")
         window.minSize = NSSize(width: 520, height: 380)

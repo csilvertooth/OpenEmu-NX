@@ -111,6 +111,10 @@ class FrontIO
 
  uint64 GetMemcardDirtyCount(unsigned int which);
  void LoadMemcard(unsigned int which, const std::string& path);
+#ifdef NX_TV_MEDNAFEN
+ // OpenEmu-NX TV: explicit complete-card snapshot to isolated staging storage.
+ void NXTV_SnapshotMemcard(unsigned int which, const std::string& path);
+#endif
  void SaveMemcard(unsigned int which, const std::string& path); //, bool force_save = false);
 
  void StateAction(StateMem* sm, const unsigned load, const bool data_only);

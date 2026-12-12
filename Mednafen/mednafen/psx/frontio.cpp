@@ -870,6 +870,19 @@ void FrontIO::LoadMemcard(unsigned int which, const std::string& path)
  }
 }
 
+#ifdef NX_TV_MEDNAFEN
+// OpenEmu-NX TV: include clean cards in explicit saves, without changing dirty tracking.
+void FrontIO::NXTV_SnapshotMemcard(unsigned int which, const std::string& path)
+{
+ assert(which < 8);
+ auto*card=PossibleDevices[which].Memcard.get();
+ if(card->GetNVSize()){
+  FileStream file(path,FileStream::MODE_WRITE_INPLACE);
+  file.write(card->ReadNV(),card->GetNVSize());file.close();
+ }
+}
+#endif
+
 void FrontIO::SaveMemcard(unsigned int which, const std::string& path)
 {
  assert(which < 8);

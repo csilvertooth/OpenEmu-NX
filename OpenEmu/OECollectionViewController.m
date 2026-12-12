@@ -133,6 +133,9 @@ static void *OEViewEffectiveAppearanceKVOContext      = &OEViewEffectiveAppearan
     [_gridView setDelegate:self];
     [_gridView setDataSource:self];
     [_gridView setDraggingDestinationDelegate:self];
+    // The NX library already places its grid below the toolbar.
+    _gridView.enclosingScrollView.automaticallyAdjustsContentInsets = NO;
+    _gridView.enclosingScrollView.contentInsets = NSEdgeInsetsZero;
     [_gridView setCellSize:defaultGridSize];
     [self oe_updateCollectionBackground];
     

@@ -811,7 +811,10 @@ static void FinalizeSamplesAudioCallback(void *context)
 
 - (void)saveStateToFileAtPath:(NSString *)fileName completionHandler:(void (^)(BOOL, NSError *))block
 {
-    block(S9xFreezeGame(fileName.fileSystemRepresentation) ? YES : NO, nil);
+    NSError *error=nil;
+    NSData *data=[self portableCheckpointWithError:&error];
+    BOOL ok=data && [data writeToFile:fileName options:NSDataWritingAtomic error:&error];
+    block(ok,error);
 }
 
 - (void)loadStateFromFileAtPath:(NSString *)fileName completionHandler:(void (^)(BOOL, NSError *))block
@@ -844,12 +847,55 @@ static void FinalizeSamplesAudioCallback(void *context)
     return nil;
 }
 
+// Keep serializeState's legacy ABI for rewind and older core callers. Disk
+// checkpoints carry OpenBus explicitly so saves can continue on Apple TV.
+- (NSData *)portableCheckpointWithError:(NSError **)outError
+{
+    enum controllers first,second; int8 a,b,c,d;
+    S9xGetController(0,&first,&a,&b,&c,&d);
+    S9xGetController(1,&second,&a,&b,&c,&d);
+    // Special peripherals retain the established Mac reader/writer. They need a
+    // separately qualified portable schema, rather than an incorrect joypad label.
+    if(first != CTL_JOYPAD || second != CTL_JOYPAD)
+        return [self serializeStateWithError:outError];
+    uint32 length=S9xFreezeSize();
+    NSMutableData *data=[NSMutableData dataWithLength:length+16];
+    uint8_t *bytes=(uint8_t *)data.mutableBytes;
+    memcpy(bytes,"EMUSNES1",8);
+    for(int i=0;i<4;++i)bytes[8+i]=(uint8_t)(length>>(8*i));
+    bytes[12]=OpenBus;
+    bool8 cache=PPU.RecomputeClipWindows;PPU.RecomputeClipWindows=false;
+    BOOL ok=S9xFreezeGameMem(bytes+16,length);PPU.RecomputeClipWindows=cache;
+    return ok ? data:nil;
+}
+
 - (BOOL)deserializeState:(NSData *)state withError:(NSError **)outError
 {
     const uint8_t *stateBytes = (const uint8_t *)state.bytes;
     uint32 stateLength = (uint32)state.length;
 
-    if(S9xUnfreezeGameMem(stateBytes, stateLength) == SUCCESS) {
+    BOOL portable=stateLength>=16 && memcmp(stateBytes,"EMUSNES1",8)==0;
+    uint8_t bus=0;
+    if(portable) {
+        uint32 raw=0;for(int i=0;i<4;++i)raw|=(uint32)stateBytes[8+i]<<(8*i);
+        if(raw!=stateLength-16 || stateBytes[13]!=0 || stateBytes[14]!=0 || stateBytes[15]!=0)
+            return NO;
+        bus=stateBytes[12];stateBytes+=16;stateLength-=16;
+    }
+    bool8 previous=Settings.FastSavestates;
+    if(portable)Settings.FastSavestates=true;
+    int result=S9xUnfreezeGameMem(stateBytes,stateLength);
+    Settings.FastSavestates=previous;
+    if(result == SUCCESS) {
+        if(portable){
+            OpenBus=bus;S9xClearSamples();
+            // A transferred snapshot includes the source pad's latched state.
+            // It is not a live input device on this Mac. Neutralize mapped buttons;
+            // subsequent local hardware/keyboard events supply the actual inputs.
+            for(unsigned player=1;player<=2;++player)
+                for(unsigned button=0;button<12;++button)
+                    S9xReportButton((player<<16)|button,false);
+        }
         [_raBridge reset];
         return YES;
     }

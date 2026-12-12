@@ -69,7 +69,7 @@ final class MainWindowController: NSWindowController {
             viewToReplace?.removeFromSuperview()
             _currentContentController?.viewDidDisappear()
             
-            designWindowTitle.isHidden = newController != libraryController
+            designWindowTitle?.isHidden = newController != libraryController
             // Adjust visual properties of the window.
             var overlapsTitleBar = false
             if newController == gameDocument?.gameViewController {
@@ -156,6 +156,14 @@ final class MainWindowController: NSWindowController {
         ])
     }
     
+    #if DEBUG
+    func captureLibrary(in directory: URL) throws {
+        guard currentContentController === libraryController,
+              let games = libraryController.tabViewItems.first?.viewController as? LibraryGamesViewController else { return }
+        try games.captureLibrary(in: directory)
+    }
+    #endif
+
     private func setUpLibraryController() {
         libraryController.delegate = self
         _ = libraryController.view
@@ -167,7 +175,7 @@ final class MainWindowController: NSWindowController {
         }
     }
     
-    private let designWindowTitle = NSTextField(labelWithString: "OpenEmu-NX")
+    private var designWindowTitle: NSTextField?
 
     private func setUpWindow() {
         window?.delegate = self
@@ -175,16 +183,8 @@ final class MainWindowController: NSWindowController {
         window?.restorationClass = type(of: self)
         window?.titlebarAppearsTransparent = false
         window?.styleMask.remove(.fullSizeContentView)
-        window?.titleVisibility = .visible
-        window?.title = "OpenEmu-NX"
-        window?.titleVisibility = .hidden
-        if let frameView = window?.contentView?.superview, let close = window?.standardWindowButton(.closeButton) {
-            designWindowTitle.font = .systemFont(ofSize: 13, weight: .semibold)
-            designWindowTitle.textColor = NXDesign.foreground
-            designWindowTitle.translatesAutoresizingMaskIntoConstraints = false
-            frameView.addSubview(designWindowTitle)
-            NSLayoutConstraint.activate([designWindowTitle.centerXAnchor.constraint(equalTo: frameView.centerXAnchor), designWindowTitle.centerYAnchor.constraint(equalTo: close.centerYAnchor)])
-        }
+        designWindowTitle = window?.nxCenteredTitle("OpenEmu-NX")
+        designWindowTitle?.textColor = NXDesign.foreground
         // Adaptive window background: dark charcoal in dark mode, standard light in light/system mode.
         if let window = window {
             window.backgroundColor = Self.adaptiveWindowBackground(for: window.effectiveAppearance)

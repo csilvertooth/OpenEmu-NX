@@ -153,6 +153,19 @@ final class NXGameDetailViewController: NSViewController {
     private let sections = NSSegmentedControl(labels: ["Save States", "Multiplayer Saves", "Screenshots", "Game Details"], trackingMode: .selectOne, target: nil, action: nil)
     private let sectionBody = NSStackView()
     private let artwork = NSImageView()
+    private let gameInfo = NSStackView()
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        // The artwork takes a fraction of the available width. Measure the
+        // wrapping labels at their actual column width, including after resize.
+        let width = floor(gameInfo.bounds.width)
+        guard width > 0 else { return }
+        for case let field as NSTextField in gameInfo.arrangedSubviews where field.preferredMaxLayoutWidth != width {
+            field.preferredMaxLayoutWidth = width
+            field.invalidateIntrinsicContentSize()
+        }
+    }
     private var sectionButtons: [NXDesignButton] = []
     private var saves: [OEDBSaveState] = []
     private var screenshots: [OEDBScreenshot] = []
@@ -167,7 +180,7 @@ final class NXGameDetailViewController: NSViewController {
     override func loadView() {
         let root = NXDesignBackground(color: NXDesign.background)
         view = root
-        let scroll = NSScrollView()
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 680, height: 480))
         scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.drawsBackground = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(scroll)
@@ -180,14 +193,18 @@ final class NXGameDetailViewController: NSViewController {
         NSLayoutConstraint.activate([body.leadingAnchor.constraint(equalTo: document.leadingAnchor), body.trailingAnchor.constraint(equalTo: document.trailingAnchor), body.topAnchor.constraint(equalTo: document.topAnchor), body.bottomAnchor.constraint(equalTo: document.bottomAnchor)])
 
         let hero = NSStackView(); hero.orientation = .horizontal; hero.alignment = .centerY; hero.spacing = 32
-        let copy = NSStackView(); copy.orientation = .vertical; copy.alignment = .leading; copy.spacing = 20
+        let copy = gameInfo; copy.orientation = .vertical; copy.alignment = .leading; copy.spacing = 16
         let system = text((game.system?.name ?? "Library").uppercased(), size: 12, weight: .semibold)
         system.textColor = NXDesign.accent
         system.attributedStringValue = NSAttributedString(string: system.stringValue, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NXDesign.accent, .kern: 2])
         copy.addArrangedSubview(system)
-        copy.addArrangedSubview(text(game.displayName, size: 34, weight: .bold))
+        let title = text(game.displayName, size: 34, weight: .bold)
+        title.maximumNumberOfLines = 0
+        title.lineBreakMode = .byWordWrapping
+        title.setContentCompressionResistancePriority(.required, for: .vertical)
+        copy.addArrangedSubview(title)
         if let description = game.gameDescription?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
-            let summary = text(description, size: 15); summary.maximumNumberOfLines = 4; summary.lineBreakMode = .byWordWrapping; summary.preferredMaxLayoutWidth = 320; summary.cell?.wraps = true
+            let summary = text(description, size: 15); summary.maximumNumberOfLines = 4; summary.lineBreakMode = .byWordWrapping; summary.cell?.wraps = true
             summary.textColor = NXDesign.secondary; copy.addArrangedSubview(summary)
         }
         var metadata: [String] = []
@@ -266,7 +283,7 @@ final class NXGameDetailViewController: NSViewController {
                 let available = save.filesAvailable
                 let subtitle = [save.timestamp.map(date), available ? nil : "Save files are missing"].compactMap { $0 }.joined(separator: " · ")
                 let row = itemRow(title: save.displayName, subtitle: subtitle, imageURL: save.screenshotURL,
-                                  buttonTitle: "Resume", enabled: available) { [weak self, weak save] in
+                                  buttonTitle: "Resume", enabled: available, save: save) { [weak self, weak save] in
                     guard let save, !save.isDeleted else { return }
                     self?.onResumeSave?(save)
                 }
@@ -314,7 +331,36 @@ final class NXGameDetailViewController: NSViewController {
         sectionBody.addArrangedSubview(child)
         child.widthAnchor.constraint(equalTo: sectionBody.widthAnchor).isActive = true
     }
-    private func itemRow(title: String, subtitle: String, imageURL: URL, buttonTitle: String, enabled: Bool, handler: @escaping () -> Void) -> NSView {
+    private func deleteLocalSave(_ save: OEDBSaveState) {
+        guard let context = save.managedObjectContext, !save.isDeleted, save.rom?.game === game else { return }
+        let url = save.url
+        let files = FileManager.default
+        let exists = files.fileExists(atPath: url.path)
+        let alert = NSAlert()
+        alert.messageText = exists ? "Move “\(save.displayName)” to the Trash?" : "Remove the missing save “\(save.displayName)”?"
+        alert.informativeText = [game.displayName, save.timestamp.map(date), "Only this Mac’s save entry and local copy are affected. Apple TV saves and backups are unchanged."].compactMap { $0 }.joined(separator: "\n")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: exists ? "Move to Trash" : "Remove Entry").hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn,
+              save.managedObjectContext === context, !save.isDeleted, save.rom?.game === game,
+              save.url == url, files.fileExists(atPath: url.path) == exists else { return }
+        do {
+            if exists {
+                guard url.isFileURL, url.pathExtension.lowercased() == OEDBSaveState.bundleExtension else {
+                    throw CocoaError(.fileWriteInvalidFileName)
+                }
+                try files.trashItem(at: url, resultingItemURL: nil)
+            }
+            context.delete(save)
+            try context.save()
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+        refreshLocalItems()
+        renderSection()
+    }
+
+    private func itemRow(title: String, subtitle: String, imageURL: URL, buttonTitle: String, enabled: Bool, save: OEDBSaveState? = nil, handler: @escaping () -> Void) -> NSView {
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -332,11 +378,27 @@ final class NXGameDetailViewController: NSViewController {
         labels.setContentHuggingPriority(.defaultLow, for: .horizontal)
         row.addArrangedSubview(labels)
         for label in labels.arrangedSubviews { label.widthAnchor.constraint(equalTo: labels.widthAnchor).isActive = true }
+        if let save {
+            let finder = action("Show in Finder") { [weak save] in
+                guard let save, save.managedObjectContext != nil, !save.isDeleted else { return }
+                NSWorkspace.shared.activateFileViewerSelecting([save.url])
+            }
+            finder.isEnabled = FileManager.default.fileExists(atPath: save.url.path)
+            finder.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            row.addArrangedSubview(finder)
+        }
         let button = action(buttonTitle, handler: handler)
         button.isEnabled = enabled
         row.addArrangedSubview(button)
         button.heightAnchor.constraint(equalToConstant: 36).isActive = true
         button.widthAnchor.constraint(greaterThanOrEqualToConstant: 82).isActive = true
+        if let save {
+            let remove = action("Delete…") { [weak self, weak save] in
+                if let save { self?.deleteLocalSave(save) }
+            }
+            remove.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            row.addArrangedSubview(remove)
+        }
         let group = NSStackView(views: [row, divider()]); group.orientation = .vertical; group.spacing = 18
         row.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
         group.arrangedSubviews.last!.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
@@ -507,13 +569,13 @@ class NXDesignButton: NSButton {
         return super.sendAction(action, to: target)
     }
     @objc func invoke() { handler?() }
-    override var intrinsicContentSize: NSSize { NSSize(width: (title as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 15)]).width + (tabStyle ? (filledTab ? 28 : 0) : 40), height: tabStyle ? 42 : 38) }
+    override var intrinsicContentSize: NSSize { NSSize(width: (title as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: 15)]).width + (tabStyle ? (filledTab ? 28 : 0) : 40) + (tabStyle && filledTab && image != nil ? 24 : 0), height: tabStyle ? 42 : 38) }
     override func draw(_ dirtyRect: NSRect) {
         let rect = bounds.insetBy(dx: 1, dy: 1)
         if !tabStyle {
             let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
             if primary && isEnabled {
-                NSGradient(starting: NXDesign.accent, ending: NSColor(srgbRed: 0.47, green: 0.28, blue: 0.78, alpha: 1))?.draw(in: path, angle: 90)
+                NSGradient(starting: NXDesign.accent, ending: NSColor(srgbRed: 0.67, green: 0.52, blue: 0.95, alpha: 1))?.draw(in: path, angle: 90)
             } else { NXDesign.sidebar.setFill(); path.fill() }
             (primary && isEnabled ? NXDesign.accent : NXDesign.border).setStroke(); path.lineWidth = 1; path.stroke()
             if isHighlighted || clickFeedback { NSColor.white.withAlphaComponent(0.12).setFill(); path.fill() }
@@ -525,21 +587,26 @@ class NXDesignButton: NSButton {
                 NXDesign.accent.setFill(); NSRect(x: 0, y: bounds.height - 2, width: bounds.width, height: 2).fill()
             }
         }
-        if tabStyle && (isHighlighted || clickFeedback) {
+        if tabStyle && (isHighlighted || (clickFeedback && selected)) {
             NXDesign.accent.withAlphaComponent(0.18).setFill()
             NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
         }
         if window?.firstResponder === self {
-            NXDesign.accent.setStroke()
+            // A keyboard stop on an inactive tab must not resemble page selection.
+            let inactiveTab = tabStyle && !selected
+            (inactiveTab ? NXDesign.secondary : NXDesign.accent).setStroke()
             let focus = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 9, yRadius: 9)
-            focus.lineWidth = 2
+            if inactiveTab { focus.setLineDash([3, 3], count: 2, phase: 0) }
+            focus.lineWidth = inactiveTab ? 1 : 2
             focus.stroke()
         }
-        let color = isEnabled ? NSColor.white : NSColor(calibratedWhite: 0.72, alpha: 1)
+        let ink = primary ? NSColor(srgbRed: 0.14, green: 0.08, blue: 0.22, alpha: 1) :
+            (tabStyle && selected && filledTab ? NXDesign.accent : NSColor.white)
+        let color = isEnabled ? ink : NSColor(calibratedWhite: 0.65, alpha: 1)
         let attributes: [NSAttributedString.Key: Any] = [.font: font ?? NSFont.systemFont(ofSize: 15), .foregroundColor: color]
         let size = (title as NSString).size(withAttributes: attributes)
-        let iconWidth: CGFloat = image == nil || tabStyle ? 0 : 24
-        let x = tabStyle ? (filledTab ? (bounds.width - size.width) / 2 : 0) : (bounds.width - size.width - iconWidth) / 2
+        let iconWidth: CGFloat = image == nil || (tabStyle && !filledTab) ? 0 : 24
+        let x = tabStyle ? (filledTab ? (bounds.width - size.width - iconWidth) / 2 : 0) : (bounds.width - size.width - iconWidth) / 2
         if let image, iconWidth > 0 {
             let symbol = image.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 16, weight: .regular).applying(NSImage.SymbolConfiguration(paletteColors: [color]))) ?? image
             symbol.draw(in: NSRect(x: x, y: (bounds.height - 18) / 2, width: 18, height: 18), from: .zero, operation: .sourceOver, fraction: isEnabled ? 0.9 : 0.4, respectFlipped: true, hints: nil)

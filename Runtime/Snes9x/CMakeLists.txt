@@ -73,3 +73,10 @@ add_executable(emu-identity identity.cpp "${CORE}/sha256.cpp")
 target_include_directories(emu-identity PRIVATE "${CORE}")
 target_link_libraries(emu-identity PRIVATE emu_snes)
 set_target_properties(emu-identity PROPERTIES BUILD_RPATH "@loader_path")
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_custom_target(snes_compatibility
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/compatibility.py" "${CMAKE_CURRENT_BINARY_DIR}/compatibility_generated.h"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/compatibility_generated.h")
+add_dependencies(emu_snes snes_compatibility)
+target_include_directories(emu_snes PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")

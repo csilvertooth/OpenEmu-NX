@@ -586,7 +586,7 @@ INLINE void gfx_render(uint32 bufferIndex, uint32 width)
 
 void gfx_start(unsigned int base, int cycles)
 {
-  uint32 mask;
+  uint32 mask = 0;
 
   /* trace vector pointer */
   gfx.tracePtr = (uint16 *)(scd.word_ram_2M + ((base << 2) & 0x3fff8));

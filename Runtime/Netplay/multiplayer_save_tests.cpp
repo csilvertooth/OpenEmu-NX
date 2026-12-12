@@ -28,12 +28,14 @@ static void realCore(const char *romPath,const char *tracePath){
    if(f==8400){saved=journal;saved.finalState=saveDigest(snapshot());}}
   auto final=snapshot();auto bytes=saved.encode();SaveTransfer transfer;transfer.begin(bytes.size(),saveDigest(bytes));
   for(size_t offset=0;offset<bytes.size();offset+=SaveTransfer::chunkSize()){size_t length=std::min(SaveTransfer::chunkSize(),bytes.size()-offset);transfer.put(offset,Bytes(bytes.begin()+offset,bytes.begin()+offset+length));}
-  auto loaded=SaveJournal::decode(transfer.finish(),journal.identity);
+  auto updatedIdentity=journal.identity;updatedIdentity.runtime=saveDigest(Bytes{42});
+  auto loaded=SaveJournal::decode(transfer.finish(),updatedIdentity,SaveLoadPolicy::VerifyReplay);
+  rejects([&]{loaded.encode();});
   // Only this test's own trusted local initial snapshot is restored. Received
   // save bytes go exclusively through replayed validated joypad inputs.
   check(emu_state_restore(core,initial.data(),uint32_t(initial.size())));auto started=std::chrono::steady_clock::now();
   loaded.replay([&](unsigned,uint16_t p1,uint16_t p2){emu_frame out{};check(emu_step(core,p1,p2,&out));},[](unsigned,unsigned){return true;});
-  loaded.verifyFinal(saveDigest(snapshot()));auto replayMS=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-started).count();
+  loaded.adoptVerifiedIdentity(updatedIdentity,saveDigest(snapshot()));require(SaveJournal::decode(loaded.encode(),updatedIdentity).frames()==8400,"Verified migration did not adopt current runtime");auto replayMS=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-started).count();
   for(unsigned f=8401;f<=9000;++f){emu_frame out{};check(emu_step(core,trace[f-1][0],trace[f-1][1],&out));loaded.append(f,trace[f-1][0],trace[f-1][1]);}
   require(snapshot()==final,"Continued saved game diverged from uninterrupted race");
   std::cout<<"PASS real Snes9x save at 8400, transferred replay and continuation to 9000; "<<bytes.size()<<" save bytes, "<<replayMS<<" replay ms\n";
@@ -50,8 +52,14 @@ int main(int argc,char **argv){try{
  rejects([&]{decoded.verifyFinal(saveDigest(Bytes{5}));});
  rejects([&]{decoded.replay([](unsigned,uint16_t,uint16_t){},[](unsigned f,unsigned){return f<60;});});
  SaveIdentity wrong=id;wrong.runtime=saveDigest(Bytes{9});rejects([&]{SaveJournal::decode(bytes,wrong);});
- wrong=id;wrong.rom=saveDigest(Bytes{9});rejects([&]{SaveJournal::decode(bytes,wrong);});
- wrong=id;wrong.initialState=saveDigest(Bytes{9});rejects([&]{SaveJournal::decode(bytes,wrong);});
+ auto migrated=SaveJournal::decode(bytes,wrong,SaveLoadPolicy::VerifyReplay);
+ rejects([&]{migrated.encode();});rejects([&]{migrated.adoptVerifiedIdentity(wrong,saveDigest(Bytes{99}));});
+ migrated.adoptVerifiedIdentity(wrong,journal.finalState);require(SaveJournal::decode(migrated.encode(),wrong).frames()==240,"Verified cross-runtime migration failed");
+ auto signedCore=journal;signedCore.identity.profile="oe1.nes."+std::string(64,'a');auto updatedCore=signedCore.identity;updatedCore.profile="oe1.nes."+std::string(64,'b');
+ auto coreMigration=SaveJournal::decode(signedCore.encode(),updatedCore,SaveLoadPolicy::VerifyReplay);coreMigration.adoptVerifiedIdentity(updatedCore,journal.finalState);
+ updatedCore.profile="oe1.sg."+std::string(64,'b');rejects([&]{SaveJournal::decode(signedCore.encode(),updatedCore,SaveLoadPolicy::VerifyReplay);});
+ wrong=id;wrong.rom=saveDigest(Bytes{9});rejects([&]{SaveJournal::decode(bytes,wrong,SaveLoadPolicy::VerifyReplay);});
+ wrong=id;wrong.initialState=saveDigest(Bytes{9});rejects([&]{SaveJournal::decode(bytes,wrong,SaveLoadPolicy::VerifyReplay);});
  for(size_t size:{size_t(0),size_t(8),size_t(152),bytes.size()-1}){Bytes cut(bytes.begin(),bytes.begin()+size);rejects([&]{SaveJournal::decode(cut,id);});}
  auto corrupted=bytes;corrupted.back()^=1;rejects([&]{SaveJournal::decode(corrupted,id);});
  corrupted=bytes;corrupted[8]=2;resign(corrupted);rejects([&]{SaveJournal::decode(corrupted,id);});
@@ -65,7 +73,7 @@ int main(int argc,char **argv){try{
  rejects([&]{transfer.finish();});auto changed=first;changed[0]^=1;rejects([&]{transfer.put(0,changed);});
  transfer.put(half,last);require(transfer.finish()==bytes,"Chunk transfer differs");
  rejects([&]{transfer.begin(10,{});});SaveTransfer oversized;rejects([&]{oversized.begin(SaveJournal::MaxBytes+1,{});});
- char directory[]="/tmp/emu-save-test-XXXXXX";require(mkdtemp(directory)!=nullptr,"Cannot create scratch directory");
+ auto directory=(std::filesystem::temp_directory_path()/"emu-save-test-XXXXXX").string();require(mkdtemp(directory.data())!=nullptr,"Cannot create scratch directory");
  std::filesystem::path dir(directory),file=dir/"continuation.emuxsave";
  try{
   writeMultiplayerSave(file.string(),bytes);require(readMultiplayerSave(file.string())==bytes,"Stored save differs");

@@ -7,6 +7,80 @@ import Darwin
 import OpenEmuSystem
 import OpenEmuBase
 
+private final class NXHostChoice: NSButton {
+    var chosen = false { didSet { needsDisplay = true } }
+    override func draw(_ dirtyRect: NSRect) {
+        let tint = chosen ? NXDesign.accent : NXDesign.secondary
+        let icon = image?.withSymbolConfiguration(.init(paletteColors: [tint]))
+        icon?.draw(in: NSRect(x: 16, y: bounds.midY - 12, width: 24, height: 24),
+                   from: .zero, operation: .sourceOver, fraction: isEnabled ? 1 : 0.5, respectFlipped: true, hints: nil)
+        let width = max(1, bounds.width - 96)
+        let size = attributedTitle.boundingRect(with: NSSize(width: width, height: 90), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).size
+        attributedTitle.draw(with: NSRect(x: 48, y: floor(bounds.midY - size.height / 2),
+                                          width: width, height: ceil(size.height)), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        let circle = NSRect(x: bounds.maxX - 32, y: bounds.midY - 8, width: 16, height: 16)
+        (chosen ? NXDesign.accent : NXDesign.secondary).set()
+        let outline = NSBezierPath(ovalIn: circle)
+        outline.lineWidth = 1.5
+        outline.stroke()
+        if chosen { NSBezierPath(ovalIn: circle.insetBy(dx: 4, dy: 4)).fill() }
+    }
+}
+
+// Native rendering of the 320 × 64 host and lobby banner in docs/mac-netplay.html.
+private final class NXNetworkBanner: NSView {
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        NSBezierPath(roundedRect: bounds, xRadius: 13, yRadius: 13).addClip()
+        context.saveGState()
+        context.scaleBy(x: bounds.width / 320, y: bounds.height / 64)
+        context.setShouldAntialias(false)
+        func color(_ rgb: Int) -> NSColor {
+            NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                    blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        }
+        func block(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ rgb: Int) {
+            context.setFillColor(color(rgb).cgColor)
+            context.fill(CGRect(x: x, y: y, width: w, height: h))
+        }
+        NSGradient(colors: [color(0x28205f), color(0x8953ce), color(0xfb91a3)])?
+            .draw(in: NSRect(x: 0, y: 0, width: 320, height: 48), angle: 90)
+        for i in 0..<48 { block(i * 73 % 320, i * i * 7 % 29, 1, 1, 0xe7d1ff) }
+        for y in -16..<16 where y < 3 || y % 4 != 0 {
+            let radius = Int(sqrt(Double(256 - y * y)).rounded())
+            block(241 - radius, 27 + y, radius * 2, 1, y < 0 ? 0xfff1b8 : 0xffb281)
+        }
+        for x in 0..<320 {
+            let t = Double(x)
+            let ridge = 32 + sin(t * 0.1) * 5 + sin(t * 0.23) * 2 + cos(t * 0.039) * 5
+            block(x, Int(ridge.rounded()), 1, 40, 0x523686)
+            block(x, Int(39 + cos(t * 0.15) * 4 + sin(t * 0.07) * 3), 1, 30, 0x281e51)
+        }
+        for y in 0..<22 {
+            let width = 4 + Int(Double(y) * 2.45)
+            let x = 241 + Int((sin(Double(y) / 6) * 7).rounded())
+            block(0, 42 + y, 320, 1, y % 4 == 0 ? 0x483576 : 0x392664)
+            block(x - width - 4, 42 + y, width * 2 + 8, 1, y % 6 < 3 ? 0xf08aaa : 0xffe4ce)
+            block(x - width, 42 + y, width * 2, 1, 0x211e3c)
+            if y % 8 < 4 { block(x, 42 + y, 1 + y / 9, 1, 0xfff0b6) }
+        }
+        for pole in [179, 301] {
+            block(pole, 21, 2, 31, 0x14162b)
+            for x in 0..<6 {
+                for y in 0..<4 {
+                    block(pole + (pole > 250 ? -18 : 2) + x * 3, 21 + y * 3, 3, 3,
+                          (x + y) % 2 == 0 ? 0xf7eafa : 0x282345)
+                }
+            }
+        }
+        context.restoreGState()
+        NSGradient(colors: [color(0x18152d), color(0x1d1737).withAlphaComponent(0.92), .clear])?
+            .draw(from: .zero, to: NSPoint(x: bounds.width * 0.74, y: 0), options: [])
+    }
+}
+
 private final class NetworkPlayNoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
@@ -25,6 +99,9 @@ private struct NetworkPlayProgress: Sendable {
     let lobbyReconnecting: Bool
     let networkRoute: String
     let networkRTT: Int
+    let lobbyReady: Bool
+    let connectionStage: String
+    let connectionPlayers: String
 
     nonisolated static func read(_ url: URL) -> NetworkPlayProgress? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
@@ -40,7 +117,10 @@ private struct NetworkPlayProgress: Sendable {
                                    saveError: String((object["save_error"] as? String ?? "").prefix(512)),
                                    lobbyReconnecting: object["lobby_reconnecting"] as? Bool ?? false,
                                    networkRoute: object["network_route"] as? String ?? "connecting",
-                                   networkRTT: (object["network_rtt_ms"] as? NSNumber)?.intValue ?? -1)
+                                   networkRTT: (object["network_rtt_ms"] as? NSNumber)?.intValue ?? -1,
+                                   lobbyReady: object["lobby_ready"] as? Bool == true,
+                                   connectionStage: String((object["connection_stage"] as? String ?? "").prefix(512)),
+                                   connectionPlayers: String((object["connection_players"] as? String ?? "").prefix(1024)))
     }
 }
 
@@ -55,16 +135,22 @@ private final class NetworkInputResponder: OESystemResponder, OESystemResponderC
     private var timer: Timer?
     let inputURL: URL
 
-    init(system: OESystemController) throws {
+    private let inputBytes: Int
+    func startDirectGame() {
+        guard inputBytes == 520 else { return }
+        memory?.storeBytes(of: UInt32(1), toByteOffset: 516, as: UInt32.self)
+    }
+    init(system: OESystemController, managedLobby: Bool) throws {
+        inputBytes = managedLobby ? 520 : 516
         inputURL = FileManager.default.temporaryDirectory.appendingPathComponent("nx-input-" + UUID().uuidString)
         super.init(controller: system)
         let fd = Darwin.open(inputURL.path, O_RDWR | O_CREAT | O_EXCL, 0o600)
         guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
         defer { Darwin.close(fd) }
-        guard ftruncate(fd, 516) == 0 else { throw CocoaError(.fileWriteUnknown) }
-        let ptr = mmap(nil, 516, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
+        guard ftruncate(fd, off_t(inputBytes)) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        let ptr = mmap(nil, inputBytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
         guard ptr != MAP_FAILED, let ptr else { throw CocoaError(.fileWriteUnknown) }
-        memory = ptr; ptr.initializeMemory(as: UInt8.self, repeating: 0, count: 516)
+        memory = ptr; ptr.initializeMemory(as: UInt8.self, repeating: 0, count: inputBytes)
         client = self
         bindings = OEBindingsController.default.systemBindings(for: system)
         bindings?.add(self)
@@ -81,7 +167,7 @@ private final class NetworkInputResponder: OESystemResponder, OESystemResponderC
         timer?.invalidate(); timer = nil
         if let monitor { OEDeviceManager.shared.removeMonitor(monitor) }; monitor = nil
         bindings?.remove(self); bindings = nil
-        if let memory { memory.storeBytes(of: UInt32(0), as: UInt32.self); munmap(memory, 516) }; memory = nil
+        if let memory { memory.storeBytes(of: UInt32(0), as: UInt32.self); munmap(memory, inputBytes) }; memory = nil
         try? FileManager.default.removeItem(at: inputURL)
     }
     override func pressEmulatorKey(_ key: OESystemKey) {
@@ -180,7 +266,7 @@ private final class NetworkPlayIdentifierEditor: NSTextView {
 }
 
 @MainActor
-final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSTabViewDelegate, NSSplitViewDelegate, NSWindowDelegate {
+final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     static let shared = NetworkPlayController()
     private let defaults = UserDefaults.standard
     private let prefix = "networkPlay."
@@ -192,31 +278,41 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
     }()
     func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? {
         guard let field = client as? NSTextField,
-              [title, name, hostName, invite].contains(where: { $0 === field }) else { return nil }
+              sender !== panel || [title, name, hostName, invite].contains(where: { $0 === field }) else { return nil }
         return identifierEditor
     }
     private var panel: NSWindow!
-    private let tabs = NSTabView()
+    private let tabs = NSTabView(frame: NSRect(x: 0, y: 0, width: 752, height: 320))
     private var designNavigation: [NXDesignButton] = []
-    private let navigation = NSSegmentedControl(labels: ["Host Game", "Join Game", "Relays", "Settings"], trackingMode: .selectOne, target: nil, action: nil)
-    private let joinIdentity = NSTextField(wrappingLabelWithString: "")
+    private let navigation = NSSegmentedControl(labels: ["Host Game", "Join Game", "Relays", "Profile", "Settings"], trackingMode: .selectOne, target: nil, action: nil)
     private let romMatch = NSTextField(wrappingLabelWithString: "")
     private let keepUncompressed = NXDesignCheckbox(checkboxWithTitle: "Keep uncompressed copies for netplay", target: nil, action: nil)
     private var verifiedSHA: String?
     private var downloadButton: NSButton!
     private var exportButton: NSButton!
-    private var hostOptionsDirty = false
-    private var directoryTask: Task<Void, Never>?
     private var directoryRefreshing = false
     private var operationError: String?
-    private var artworkKey = ""
-    private var statusSplit: NSSplitView?
-    private var statusPaneView: NSView?
-    private var gameHeaderView: NSView?
-    private var actionSurfaceView: NSView?
-    private var saveNoteView: NSView?
-    private var savedStatusHeight: CGFloat = 150
-    private var arrangingStatus = false
+    private let navigationRow = NSView()
+    private let hostSummary = NSTextField(wrappingLabelWithString: "")
+    private let publicCount = NSTextField(labelWithString: "")
+    private let relayCount = NSTextField(labelWithString: "")
+    private let profileHint = NSTextField(wrappingLabelWithString: "")
+    private let profileStatus = NSTextField(labelWithString: "")
+    private let lobbyHeading = NSTextField(labelWithString: "")
+    private let lobbyPlayers = NSTextField(wrappingLabelWithString: "")
+    private let directAddress = NSComboBox(frame: .zero)
+    private let directPort = NSTextField(string: "27888")
+    private let directCode = NSTextField(string: "")
+    private let hostPort = NSTextField(string: "27888")
+    private var hostChoices: [NSButton] = []
+    private var hostSettingsButton: NSButton!
+    private var joinProfileButton: NSButton!
+    private var spectateButton: NSButton!
+    private var emptyGames: NSView!
+    private var publicGames: NSScrollView!
+    private var directFields: NSView!
+    private var hero: NSView!
+    private var actionBar: NSView!
     private let name = NSTextField(string: "")
     private let hostName = NSTextField(string: "")
     private let endpoint = NSTextField(string: "")
@@ -238,11 +334,12 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
     private let protectedRoom = NXDesignCheckbox(checkboxWithTitle: "Require a room password", target: nil, action: nil)
     private let password = NSSecureTextField(string: "")
     private let shareROM = NXDesignCheckbox(checkboxWithTitle: "Allow game downloads for players", target: nil, action: nil)
+    private let directShareROM = NXDesignCheckbox(checkboxWithTitle: "Allow game downloads for players", target: nil, action: nil)
     private var transferProcess: Process?
     private let transferProgress = NSProgressIndicator()
     private var promptedROMRequests = Set<String>()
     private var connectPulseActive = false
-    private let cancelTransferButton = NSButton(title: "Cancel ROM Transfer", target: nil, action: nil)
+    private let cancelTransferButton = NXDesignButton(title: "Cancel ROM Transfer", target: nil, action: nil)
     private let spectators = NXDesignCheckbox(checkboxWithTitle: "Allow spectators", target: nil, action: nil)
     private let spectatorLimit = NSPopUpButton()
     private let invite = NSTextField(string: "")
@@ -251,24 +348,26 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
     private let roomList = NSTableView()
     private let relayTable = NSTableView()
     private let relayPicker = NSPopUpButton()
-    private var relays: [[String: String]] = [["id": "nx-west", "name": "OpenEmu-NX US West", "endpoint": "https://netplay.azimuthsystems.net", "region": "US West", "operator": "OpenEmu-NX"]]
+    private let joiningMode = NSSegmentedControl(labels:["Public Games","Direct Connect"],trackingMode:.selectOne,target:nil,action:nil)
+    private var lobbyJoiningViews:[NSView]=[]
+    private let hostingMode = NSSegmentedControl(labels: ["Direct Connect", "Lobby"], trackingMode: .selectOne, target: nil, action: nil)
+    private var directHosting: Bool { hostingMode.selectedSegment == 0 }
+    private var relays: [[String: String]] = []
     private var relayStatus: [String: String] = [:]
     private var catalogMessage = ""
     private var directoryURL: URL? { (Bundle.main.object(forInfoDictionaryKey: "NXRelayDirectoryURL") as? String).flatMap(URL.init(string:)) }
 
-    private let browsePassword = NSSecureTextField(string: "")
-    private let browseRole = NSPopUpButton()
     private let gameLabel = NSTextField(wrappingLabelWithString: "Choose a game from your OpenEmu library.")
-    private let gameArtwork = NSImageView()
+    private let gameSubtitle = NSTextField(labelWithString: "")
     private let gameValidation = NSTextField(wrappingLabelWithString: "")
     private var selectionRevision = UUID()
     private let status = NSTextField(wrappingLabelWithString: "Not connected to a room.")
     private let roomStatus = NSTextField(wrappingLabelWithString: "")
     private var operationButtons: [NSButton] = []
-    private var createButton: NSButton!
-    private var joinButton: NSButton!
-    private var browseJoinButton: NSButton!
     private var leaveButton: NSButton!
+    private var directSpectators = false
+    private var directSpectatorLimit = 4
+    private var copyWatchButton: NSButton!
     private var copyButton: NSButton!
     private var updateButton: NSButton!
     private var chooseButton: NSButton!
@@ -291,16 +390,30 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
     private var selectedROM: OEDBRom?
     private var libraryBrowser: NetworkPlayLibraryBrowser?
     private var room: [String: Any]?
+    private var standalonePublicAddress:String?
+    private var standaloneAddressLookup=false
+    private weak var standaloneCodeField:NSTextField?
+    private weak var standaloneAddressField:NSTextField?
+    private weak var standalonePortField:NSTextField?
+    private var standaloneDNS=false
+    private var standaloneAddresses=["",""]
+    private var standaloneConfiguration: [String: Any]?
+    private let standaloneAddressInfo = NSTextField(wrappingLabelWithString: "Public IP: not checked. Direct Connect needs no lobby or relay.")
     private var memberToken = ""
     private var activeEndpoint: URL?
     private var listedRooms: [[String: Any]] = []
+    private var roomHeartbeatNanoseconds: UInt64 = 20_000_000_000
     private var heartbeatTask: Task<Void, Never>?
     private var roomEventsTask: Task<Void, Never>?
     private var roomSocket: URLSessionWebSocketTask?
     private var roomEventsConnected = false
     private var busy = false
     private var heartbeatInFlight = false
+    private var directPlayerStatus=""
+    private var directReady = false
+    private var directStartSent = false
     private var gameConnected = false
+    private var guestLaunch = NXGuestLaunch()
     private var gameLaunching = false
     private lazy var session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -319,7 +432,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         }
         let menu = NSMenu(title: "Network Play")
         for (label, action) in [("Host…", #selector(showHost)), ("Join…", #selector(showJoin)),
-                                ("Network Settings…", #selector(showSettings))] {
+                                ("Relays…", #selector(showRelays)), ("Profile…", #selector(showProfile)), ("Network Settings…", #selector(showSettings))] {
             let item = NSMenuItem(title: label, action: action, keyEquivalent: "")
             item.target = self; menu.addItem(item)
         }
@@ -339,34 +452,35 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
     @objc private func showHost() { show(0) }
     @objc private func showJoin() { show(1) }
     @objc private func showBrowse() { show(1); if !busy { refreshDirectory() } }
-    @objc private func showRelays() { show(2); if !busy { refreshDirectory() } }
-    @objc private func showSettings() { show(3) }
+    @objc private func showRelays() { show(2) }
+    @objc private func showSettings() { show(4) }
+    @objc private func showProfile() { show(3) }
     @objc private func showRoom() { show(0) }
     private func show(_ index: Int) {
         if panel == nil { buildWindow() }
-        navigation.selectedSegment = index
-        tabs.selectTabViewItem(at: index)
-        refreshArtwork()
+        if index == 0 && standalonePublicAddress == nil { refreshStandaloneAddress() }
+        if room == nil {
+            navigation.selectedSegment = index
+            if index == 3 { hostName.stringValue = name.stringValue; profileStatus.stringValue = "" }
+        }
+        updatePageLayout()
+        refreshGameHeader()
         refreshJoinIdentity()
         refreshControls()
-        if room == nil && !busy && index < 3 { refreshDirectory() }
+        if room == nil && !busy && (index == 2 || (index == 1 && joiningMode.selectedSegment == 0) || (index == 0 && !directHosting)) { refreshDirectory() }
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
     private func label(_ value: String) -> NSTextField { NSTextField(wrappingLabelWithString: value) }
-    private func row(_ title: String, _ control: NSView) -> NSStackView {
-        let caption = label(title); caption.widthAnchor.constraint(equalToConstant: 140).isActive = true
-        let stack = NSStackView(views: [caption, control]); stack.orientation = .horizontal; stack.spacing = 12
-        control.widthAnchor.constraint(equalToConstant: 360).isActive = true
-        return stack
-    }
     private func button(_ title: String, _ action: Selector) -> NSButton {
         let result = NXDesignButton(title: title, target: self, action: action)
-        result.bezelStyle = .rounded; operationButtons.append(result); return result
+        result.bezelStyle = .rounded
+        if title == "Direct Connect…" {result.toolTip="Connect directly using the host’s address and game code. No lobby or relay is used."}
+        operationButtons.append(result); return result
     }
     private func tab(_ title: String, _ views: [NSView]) {
         let item = NSTabViewItem(identifier: title); item.label = title
-        let scroll = NSScrollView()
+        let scroll = NSScrollView(frame: tabs.bounds)
         scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.drawsBackground = false
         let holder = NXNetworkDocumentView(); let stack = NSStackView(views: views)
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 16; stack.distribution = .fill
@@ -381,29 +495,27 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             stack.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -16)])
         for view in views {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-            if view is NSScrollView { view.heightAnchor.constraint(equalToConstant: 220).isActive = true }
+            if view is NSScrollView {
+                let height = view.heightAnchor.constraint(equalToConstant: 220)
+                height.priority = .defaultHigh
+                height.isActive = true
+            }
         }
-        if title == "Host Game" {
-            // The host form is fixed; reserve its complete height above the divider.
-            stack.removeFromSuperview()
-            let fixed = NSView(); fixed.addSubview(stack)
-            NSLayoutConstraint.activate([
-                stack.leadingAnchor.constraint(equalTo: fixed.leadingAnchor, constant: 4),
-                stack.trailingAnchor.constraint(equalTo: fixed.trailingAnchor, constant: -4),
-                stack.topAnchor.constraint(equalTo: fixed.topAnchor, constant: 12),
-                stack.bottomAnchor.constraint(lessThanOrEqualTo: fixed.bottomAnchor, constant: -12)])
-            item.view = fixed
-        } else { item.view = scroll }
+        // Keep complete control heights. The document grows to fit the form;
+        // only its viewport scrolls when the window/divider leaves less room.
+        item.view = scroll
         tabs.addTabViewItem(item)
     }
     private func settingsColumn(_ heading: String, _ views: [NSView]) -> NSView {
         let headingLabel = label(heading); headingLabel.font = .boldSystemFont(ofSize: 14)
         let stack = NSStackView(views: [headingLabel] + views)
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 10
-        for view in views {
+        for view in [headingLabel] + views {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
             view.setContentHuggingPriority(.required, for: .vertical)
+            view.setContentCompressionResistancePriority(.required, for: .vertical)
         }
+        stack.setContentCompressionResistancePriority(.required, for: .vertical)
         stack.setContentHuggingPriority(.required, for: .vertical)
         stack.distribution = .fill
         return NXContentSurface(content: stack)
@@ -411,27 +523,130 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
     private func fieldGroup(_ caption: String, _ control: NSView) -> NSStackView {
         let captionLabel = label(caption)
         if caption == "Relay Fallback" { captionLabel.font = .boldSystemFont(ofSize: 13) }
+        captionLabel.setContentCompressionResistancePriority(.required,for:.vertical)
+        control.setContentCompressionResistancePriority(.required,for:.vertical)
         let stack = NSStackView(views: [captionLabel, control])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 6; stack.distribution = .fill
         stack.setContentHuggingPriority(.required, for: .vertical)
+        stack.setContentCompressionResistancePriority(.required, for: .vertical)
         control.setContentHuggingPriority(.required, for: .vertical)
         control.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         return stack
     }
+    #if DEBUG
+    func captureNetworkViews(in directory: URL) throws {
+        guard panel == nil else { return }
+        buildWindow()
+        defer {
+            joiningMode.selectedSegment = 0
+            navigation.selectedSegment = 0
+            panel.makeFirstResponder(designNavigation[0])
+            refreshControls()
+        }
+        for (index, file) in ["host", "join-direct", "relays", "profile", "settings"].enumerated() {
+            navigation.selectedSegment = index
+            joiningMode.selectedSegment = 1
+            refreshControls()
+            guard tabs.selectedTabViewItem === tabs.tabViewItem(at: index),
+                  designNavigation.filter({ $0.selected }) == [designNavigation[index]] else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try panel.writeReviewImage(file, in: directory)
+            if index == 1 {
+                let frame = panel.frame
+                let switchFrame = joiningMode.convert(joiningMode.bounds, to: nil)
+                for (step, mode) in [0, 1, 0, 1].enumerated() {
+                    joiningMode.selectedSegment = mode
+                    refreshControls()
+                    panel.contentView?.layoutSubtreeIfNeeded()
+                    if step == 0 {
+                        try panel.writeReviewImage("join-public", in: directory)
+                    }
+                    guard panel.frame == frame, joiningMode.convert(joiningMode.bounds, to: nil) == switchFrame else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                }
+                guard !name.isHiddenOrHasHiddenAncestor, name.bounds.height > 0,
+                      joinProfileButton.isHidden, launchButton.title == "Join Lobby →",
+                      launchButton.isEnabled == ((try? displayName()).map { $0.count <= 24 } ?? false) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+            }
+            if index == 0 {
+                guard tabs.frame.height >= 144, hostChoices.count == 2,
+                      hostChoices.allSatisfy({ !$0.isHiddenOrHasHiddenAncestor && $0.bounds.height > 0 }) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+            }
+        }
+        for index in [1, 0, 2, 4, 3, 1, 0] {
+            panel.makeFirstResponder(designNavigation[navigation.selectedSegment])
+            navigation.selectedSegment = index
+            refreshControls()
+            guard tabs.selectedTabViewItem === tabs.tabViewItem(at: index),
+                  designNavigation.filter({ $0.selected }) == [designNavigation[index]],
+                  (panel.firstResponder as? NXDesignButton).map({ $0 === designNavigation[index] }) ?? true else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+        if let context = OELibraryDatabase.default?.mainThreadContext {
+            let request = NSFetchRequest<OEDBRom>(entityName: OEDBRom.entityName)
+            let roms = try context.fetch(request).filter { !$0.isDeleted && $0.game != nil }
+            let selection = roms.first { $0.game?.boxImage?.imageURL != nil } ?? roms.first
+            try NetworkPlayLibraryBrowser(roms: roms, selected: selection).captureBrowser(in: directory)
+        }
+        // Verify the tabbed preferences window itself. A free-standing view
+        // does not exercise the sizes used during Settings tab transitions.
+        let settings = PreferencesWindowController(windowNibName: "Preferences")
+        let defaults = UserDefaults.standard
+        let preference = PreferencesWindowController.selectedPreferencesTabKey
+        let previous = defaults.object(forKey: preference)
+        guard let window = settings.window, let settingsTabs = settings.preferencesTabViewController else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        settings.showWindow(nil)
+        settings.selectPaneWithTabViewIdentifier("Library")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            settings.selectPaneWithTabViewIdentifier("Controls")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                defer {
+                    settings.window?.orderOut(nil)
+                    defaults.set(previous, forKey: preference)
+                }
+                do {
+                    guard let controls = settingsTabs.tabView.selectedTabViewItem?.viewController as? PrefControlsController else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    try controls.checkControlBounds(in: window)
+                    try window.writeReviewImage("controls", in: directory)
+                } catch { NSLog("Settings bounds check failed: %@", error.localizedDescription) }
+            }
+        }
+
+        let editor = PrefControlsController()
+        editor.doneButton = NXDesignButton(title: "Done", target: self, action: #selector(closeControls(_:)))
+        editor.doneButton?.primary = true
+        let sheet = NSWindow(contentViewController: editor)
+        sheet.title = "Controls"
+        sheet.setContentSize(editor.viewSize)
+        NXDesign.apply(to: sheet)
+        try sheet.writeReviewImage("network-controls", in: directory)
+        try editor.checkControlBounds(in: sheet)
+    }
+    #endif
+
     private func buildWindow() {
-        panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 940),
+        panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 680),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         panel.title = "Network Play"; panel.isReleasedWhenClosed = false
         NXDesign.apply(to: panel)
         panel.delegate = self
-        panel.titleVisibility = .hidden
-        if let frameView = panel.contentView?.superview, let close = panel.standardWindowButton(.closeButton) {
-            let centeredTitle = label("Network Play"); centeredTitle.font = .boldSystemFont(ofSize: 13)
-            centeredTitle.translatesAutoresizingMaskIntoConstraints = false; frameView.addSubview(centeredTitle)
-            NSLayoutConstraint.activate([centeredTitle.centerXAnchor.constraint(equalTo: frameView.centerXAnchor),
-                centeredTitle.centerYAnchor.constraint(equalTo: close.centerYAnchor)])
+        panel.nxCenteredTitle("Network Play")
+        panel.contentMinSize = NSSize(width: 760, height: 560)
+        if let screen = panel.screen ?? NSScreen.main {
+            let available = panel.contentRect(forFrameRect: screen.visibleFrame).size
+            panel.setContentSize(NSSize(width: min(800, available.width), height: min(680, available.height)))
         }
-        panel.contentMinSize = NSSize(width: 840, height: 700)
         panel.center()
         name.stringValue = defaults.string(forKey: prefix + "displayName") ?? ""
         hostName.stringValue = name.stringValue
@@ -462,8 +677,10 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         }
         title.placeholderString = "Leave blank to use the game name"
         title.stringValue = defaults.string(forKey: prefix + "roomName") ?? ""
-        publicRoom.state = defaults.bool(forKey: prefix + "public") ? .on : .off
-        protectedRoom.state = defaults.bool(forKey: prefix + "passwordRequired") ? .on : .off
+        publicRoom.state = .on
+        protectedRoom.state = .off
+        shareROM.state = defaults.bool(forKey: prefix + "publicDownloads") ? .on : .off
+        directShareROM.state = defaults.bool(forKey: prefix + "directDownloads") ? .on : .off
         spectators.state = defaults.bool(forKey: prefix + "spectators") ? .on : .off
         playerLimit.addItems(withTitles: (2...5).map { "\($0) players" })
         playerLimit.target = self; playerLimit.action = #selector(optionsChanged)
@@ -472,8 +689,8 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         spectatorLimit.selectItem(at: min(max(defaults.integer(forKey: prefix + "spectatorLimit") - 1, 0), 15))
         if defaults.object(forKey: prefix + "spectatorLimit") == nil { spectatorLimit.selectItem(at: 3) }
         for control in [publicRoom, protectedRoom, spectators, shareROM] { control.target = self; control.action = #selector(optionsChanged) }
-        for popup in [joinRole, browseRole] { popup.addItems(withTitles: ["Player", "Spectator"]); popup.setAccessibilityLabel("Join as") }
-        for field in [password, joinPassword, browsePassword] { field.placeholderString = "Room password (if required)"; field.setAccessibilityLabel("Room password") }
+        joinRole.addItems(withTitles: ["Player", "Spectator"]); joinRole.setAccessibilityLabel("Join as")
+        for field in [password, joinPassword] { field.placeholderString = "Room password (if required)"; field.setAccessibilityLabel("Room password") }
         for field in [name, hostName] {
             field.placeholderString = "Enter Player Name Here"
             field.setAccessibilityLabel("Player name")
@@ -492,52 +709,93 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
            let rom = try? context.existingObject(with: id) as? OEDBRom, !rom.isDeleted {
             selectedROM = rom; updateSelectedGame()
         }
-        createButton = button("Create Room", #selector(createRoom))
-        updateButton = button("Save Room Changes", #selector(updateHost))
-        joinButton = button("Join Room", #selector(joinInvite))
-        browseJoinButton = button("Join Room", #selector(joinListed))
+        updateButton = button("Hosting Settings…", #selector(editHosting))
         saveButton = button("Save Defaults", #selector(saveDefaults))
         resumeGameButton = button("Resume Multiplayer Game…", #selector(chooseMultiplayerSave))
         newGameButton = button("Start Fresh", #selector(clearMultiplayerSave))
+        cancelTransferButton.bezelStyle = .rounded
         cancelTransferButton.target = self; cancelTransferButton.action = #selector(cancelROMTransfer); cancelTransferButton.isHidden = true
         rebuildRelayPicker()
         relayPicker.target = self; relayPicker.action = #selector(selectRelay)
         relayPicker.setAccessibilityLabel("Relay fallback")
         roomList.target = self; roomList.doubleAction = #selector(joinListed)
-        let joinItem = NSTabViewItem(identifier: "Join Game"); joinItem.label = "Join Game"
-        let joinHolder = NSView()
-        let hostList = makeDirectoryTable(roomList, columns: [("game", "Game / Host", 230), ("relay", "Relay", 170), ("players", "Players", 70), ("options", "Options", 130)])
+        let hostList = makeDirectoryTable(roomList, columns: [("game", "Game / Host", 240), ("players", "Players", 80), ("options", "Access", 160)])
         hostList.autohidesScrollers = true
         roomList.rowHeight = 44
         hostList.heightAnchor.constraint(greaterThanOrEqualToConstant: 210).isActive = true
-        let joinFields = NSStackView(views: [row("Player name", name), row("Join as", joinRole),
-            row("Invite code", invite), row("Room password", joinPassword)])
-        joinFields.orientation = .vertical; joinFields.alignment = .leading; joinFields.spacing = 8
-        joinFields.distribution = .fill
-        for fieldRow in joinFields.arrangedSubviews {
-            fieldRow.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        joiningMode.selectedSegment = 0
+        joiningMode.target = self
+        joiningMode.action = #selector(joiningModeChanged)
+        joiningMode.controlSize = .large
+        joiningMode.setAccessibilityLabel("Joining method")
+        joinProfileButton = button("Profile", #selector(showProfile))
+        let joinHeading = NSStackView(views: [heading("Join a game"), NSView(), joinProfileButton])
+        joinHeading.alignment = .centerY
+        // Keep the mode switch in place when the inline player field replaces the profile button.
+        joinHeading.heightAnchor.constraint(equalToConstant: joinProfileButton.intrinsicContentSize.height).isActive = true
+        let refreshRow = NSStackView(views: [publicCount, NSView(), button("Enter Invite Code…", #selector(enterInvite)),
+                                              button("Refresh", #selector(refreshDirectory))])
+        publicGames = hostList
+        emptyGames = settingsColumn("No public games right now", [
+            label("Host a game or use a friend’s invitation."), button("Host Game", #selector(showHost))])
+        lobbyJoiningViews = [refreshRow, hostList, emptyGames]
+        directAddress.addItems(withObjectValues: defaults.stringArray(forKey: prefix + "recentDirectAddresses") ?? [])
+        directAddress.stringValue = defaults.string(forKey: prefix + "lastDirectAddress") ?? ""
+        directPort.stringValue = defaults.string(forKey: prefix + "lastDirectPort") ?? "27888"
+        directCode.placeholderString = "123-456"
+        standaloneDNS = defaults.bool(forKey: prefix + "lastDirectDNS")
+        standaloneAddresses[standaloneDNS ? 1 : 0] = directAddress.stringValue
+        standaloneAddressField = directAddress
+        standalonePortField = directPort
+        standaloneCodeField = directCode
+        for field in [directAddress as NSTextField, directPort, directCode] {
+            field.delegate = self
+            field.isAutomaticTextCompletionEnabled = false
         }
-        joinFields.heightAnchor.constraint(equalToConstant: 136).isActive = true
-        joinFields.setContentHuggingPriority(.required, for: .vertical)
-        joinFields.setContentCompressionResistancePriority(.required, for: .vertical)
-        let refreshGames = button("Refresh Games", #selector(refreshDirectory))
-        refreshGames.heightAnchor.constraint(equalToConstant: 32).isActive = true
-        let refreshRow = NSStackView(views: [refreshGames, NSView()])
-        refreshRow.heightAnchor.constraint(equalToConstant: 32).isActive = true
-        let joinStack = NSStackView(views: [joinFields, hostList, refreshRow])
-        joinStack.orientation = .vertical; joinStack.alignment = .leading; joinStack.spacing = 12; joinStack.distribution = .fill
-        joinStack.translatesAutoresizingMaskIntoConstraints = false; joinHolder.addSubview(joinStack)
-        NSLayoutConstraint.activate([joinStack.leadingAnchor.constraint(equalTo: joinHolder.leadingAnchor),
-            joinStack.trailingAnchor.constraint(equalTo: joinHolder.trailingAnchor),
-            joinStack.topAnchor.constraint(equalTo: joinHolder.topAnchor),
-            joinStack.bottomAnchor.constraint(equalTo: joinHolder.bottomAnchor, constant: -10),
-            hostList.widthAnchor.constraint(equalTo: joinStack.widthAnchor),
-            refreshRow.widthAnchor.constraint(equalTo: joinStack.widthAnchor)])
-        hostList.setContentHuggingPriority(.defaultLow, for: .vertical)
-        hostList.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-        joinItem.view = joinHolder; tabs.addTabViewItem(joinItem)
-        tab("Relays", [makeDirectoryTable(relayTable, columns: [("name", "Relay / Region", 220), ("operator", "Operator", 180), ("health", "Status", 140)]),
-                       NSStackView(views: [button("Refresh Relays", #selector(refreshDirectory)), button("Use Selected Relay", #selector(useSelectedRelay)), button("Register a Relay…", #selector(registerRelay))])])
+        let addressMode = NSSegmentedControl(labels: ["IP Address", "DNS Name"], trackingMode: .selectOne,
+                                             target: self, action: #selector(standaloneAddressMode(_:)))
+        addressMode.selectedSegment = standaloneDNS ? 1 : 0
+        standaloneAddressMode(addressMode)
+        let portGroup = fieldGroup("UDP port", directPort)
+        portGroup.widthAnchor.constraint(equalToConstant: 115).isActive = true
+        let addressRow = NSStackView(views: [fieldGroup("Host address", directAddress), portGroup])
+        addressMode.controlSize = .large
+        addressMode.setAccessibilityLabel("Host address type")
+        addressRow.spacing = 16
+        for field in [directAddress as NSTextField, directPort, directCode, name] {
+            field.controlSize = .large
+            field.font = .systemFont(ofSize: 15)
+        }
+        directCode.font = .monospacedDigitSystemFont(ofSize: 17, weight: .medium)
+        directCode.setAccessibilityLabel("Six-digit game or watch code")
+        directPort.setAccessibilityLabel("UDP port")
+        directAddress.setAccessibilityLabel("Host address")
+        name.placeholderString = "How other players see you"
+        let codeGroup = fieldGroup("Six-digit game or watch code", directCode)
+        let connection = settingsColumn("Connection details", [addressMode, addressRow, codeGroup])
+        let identity = settingsColumn("Player name", [name, profileHint])
+        let form = NSStackView(views: [connection, identity])
+        form.orientation = .vertical
+        form.alignment = .leading
+        form.spacing = 16
+        for section in form.arrangedSubviews {
+            section.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
+        }
+        directFields = form
+        tab("Join Game", [joinHeading, joiningMode, refreshRow, hostList, emptyGames, directFields])
+        let relayHeader = NSStackView(views: [heading("Relays"), NSView(), relayCount])
+        let relayList = makeDirectoryTable(relayTable, columns: [("name", "Relay / Region", 220),
+                                                               ("operator", "Operator", 180), ("health", "Status", 140)])
+        tab("Relays", [relayHeader, relayList,
+                       NSStackView(views: [button("Refresh", #selector(refreshDirectory)), button("Use Selected Relay", #selector(useSelectedRelay))]),
+                       NSStackView(views: [button("Add Your Relay…", #selector(addRelay)), button("Remove Saved Relay", #selector(removeSavedRelay)), button("Register a Relay…", #selector(registerRelay))])])
+        let saveProfile = button("Save Profile", #selector(savePlayerProfile))
+        (saveProfile as? NXDesignButton)?.primary = true
+        hostName.controlSize = .large
+        profileStatus.textColor = .systemGreen
+        tab("Profile", [heading("Profile"), fieldGroup("Player name", hostName),
+                        label("Other players see this name when you host, join or spectate."),
+                        NSStackView(views: [profileStatus, NSView(), saveProfile])])
         keepUncompressed.state = defaults.bool(forKey: prefix + "keepUncompressed") ? .on : .off
         keepUncompressed.target = self; keepUncompressed.action = #selector(saveROMCachePreference)
         let connectionSettings = settingsColumn("Connection", [
@@ -548,51 +806,73 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         let loadingSettings = settingsColumn("Game Loading", [keepUncompressed,
             label("Keep an extracted copy for faster netplay loading. This uses additional disk space; original ROMs and saves stay unchanged."),
             fieldGroup("Input response", label("Rollback · no added input delay")),
-            label("Each player uses their own saved controller settings."),
+            button("Controls…", #selector(openControls)),
             label("STUN discovers connection routes. The selected provider sees your public network address. Changes apply to the next connection.")])
         let settingsGroups = NSStackView(views: [connectionSettings, loadingSettings])
         settingsGroups.orientation = .horizontal; settingsGroups.alignment = .top
         settingsGroups.spacing = 20; settingsGroups.distribution = .fillEqually
         tab("Settings", [settingsGroups, saveButton])
         chooseButton = button("Choose Game…", #selector(chooseGame))
+        copyWatchButton = button("Copy Watch Code", #selector(copyWatchInvite))
         copyButton = button("Copy Invite", #selector(copyInvite))
         leaveButton = button("Leave Room", #selector(leaveRoom))
         launchButton = button("Create Room", #selector(primaryRoomAction))
-        gameArtwork.imageScaling = .scaleProportionallyUpOrDown
-        gameArtwork.setAccessibilityLabel("Selected game artwork")
-        NXDesign.addArtworkShadow(to: gameArtwork)
-        gameArtwork.widthAnchor.constraint(equalToConstant: 140).isActive = true
-        gameArtwork.heightAnchor.constraint(equalToConstant: 120).isActive = true
-        gameLabel.font = .boldSystemFont(ofSize: 21)
+        gameLabel.font = .boldSystemFont(ofSize: 26)
+        gameLabel.maximumNumberOfLines = 2
+        gameLabel.lineBreakMode = .byTruncatingTail
+        gameSubtitle.textColor = NXDesign.secondary
         gameValidation.font = .systemFont(ofSize: 12)
-        let details = NSStackView(views: [gameLabel, gameValidation]); details.orientation = .vertical; details.alignment = .leading
-        let spacer = NSView(); spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        chooseButton.setContentHuggingPriority(.required, for: .horizontal)
-        let top = NSStackView(views: [gameArtwork, details, spacer, chooseButton]); top.orientation = .horizontal; top.spacing = 12
+        gameValidation.maximumNumberOfLines = 2
+        gameValidation.lineBreakMode = .byTruncatingTail
+        chooseButton.font = .systemFont(ofSize: 13, weight: .medium)
+        let details = NSStackView(views: [gameLabel, gameSubtitle, gameValidation, chooseButton])
+        gameLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        gameSubtitle.maximumNumberOfLines = 1
+        gameSubtitle.lineBreakMode = .byTruncatingTail
+        details.orientation = .vertical
+        details.alignment = .leading
+        details.spacing = 4
+        details.translatesAutoresizingMaskIntoConstraints = false
+        let top = NXNetworkBanner()
+        top.addSubview(details)
+        NSLayoutConstraint.activate([
+            top.heightAnchor.constraint(equalToConstant: 148),
+            details.centerYAnchor.constraint(equalTo: top.centerYAnchor),
+            details.leadingAnchor.constraint(equalTo: top.leadingAnchor, constant: 22),
+            details.widthAnchor.constraint(equalTo: top.widthAnchor, multiplier: 0.56),
+            gameLabel.widthAnchor.constraint(equalTo: details.widthAnchor),
+            gameValidation.widthAnchor.constraint(equalTo: details.widthAnchor),
+            details.topAnchor.constraint(greaterThanOrEqualTo: top.topAnchor, constant: 8)
+        ])
         transferProgress.isHidden = true; transferProgress.style = .bar; transferProgress.minValue = 0; transferProgress.maxValue = 100
         status.textColor = .secondaryLabelColor
-        let directHint = label("Direct connection is tried first. The relay is used only when needed.")
-        directHint.textColor = .secondaryLabelColor
-        let resumeActions = NSStackView(views: [resumeGameButton, newGameButton])
-        resumeActions.heightAnchor.constraint(equalToConstant: 32).isActive = true
-        let roomColumn = settingsColumn("Room", [fieldGroup("Player name", hostName), fieldGroup("Room name", title),
-            fieldGroup("Relay Fallback", relayPicker), directHint,
-            fieldGroup("Saved Multiplayer Session", resumeActions), resumeLabel])
-        let downloadHint = label("Players only, with your approval. Spectators cannot download games.")
-        downloadHint.textColor = .secondaryLabelColor
-        let accessColumn = settingsColumn("Access & Players", [fieldGroup("Players", playerLimit), publicRoom, protectedRoom,
-            fieldGroup("Room password", password), spectators, fieldGroup("Spectator limit", spectatorLimit), shareROM, downloadHint])
-        let columns = NSStackView(views: [roomColumn, accessColumn])
-        columns.orientation = .horizontal; columns.alignment = .top; columns.spacing = 20; columns.distribution = .fillEqually
-        roomColumn.widthAnchor.constraint(equalTo: accessColumn.widthAnchor).isActive = true
-        let createActions = NSStackView(views: [NSView(), updateButton])
-        tab("Host Game", [columns, createActions])
+        status.stringValue = "You’ll start the game from the lobby."
+        hero = top
+        hostingMode.selectedSegment = 0
+        let directChoice = choice("Direct Connect", "Share your address and six-digit code.", symbol: "link", index: 0)
+        let publicChoice = choice("Public Game", "Anyone browsing public games.", symbol: "globe", index: 1)
+        let choices = NSStackView(views: [directChoice, publicChoice])
+        choices.distribution = .fillEqually
+        hostSettingsButton = button("Hosting Settings…", #selector(editHosting))
+        let summary = NSStackView(views: [hostSummary, NSView(), hostSettingsButton])
+        let resumeActions = NSStackView(views: [resumeGameButton, newGameButton, NSView(), button("Hosting Help…", #selector(showHostingHelp))])
+        tab("Host Game", [heading("Who can join?"), choices, NXContentSurface(content: summary), resumeActions, resumeLabel])
         let hostTab = tabs.tabViewItems.last!; tabs.removeTabViewItem(hostTab); tabs.insertTabViewItem(hostTab, at: 0)
+        lobbyHeading.font = .boldSystemFont(ofSize: 19)
+        lobbyPlayers.font = .systemFont(ofSize: 15, weight: .medium)
+        roomStatus.isSelectable = true
+        exportButton = button("Export Multiplayer Save…", #selector(saveMultiplayerGame))
+        let invites = NSStackView(views: [copyButton, copyWatchButton])
+        invites.orientation = .vertical
+        let sharing = NSStackView(views: [roomStatus, NSView(), invites])
+        roomStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let lobbyActions = NSStackView(views: [exportButton, NSView(), updateButton])
+        tab("Lobby", [lobbyHeading, NXContentSurface(content: lobbyPlayers), NXContentSurface(content: sharing), lobbyActions, romMatch])
         tabs.tabViewType = .noTabsNoBorder
         navigation.segmentStyle = .rounded; navigation.controlSize = .large
         navigation.target = self; navigation.action = #selector(selectSection); navigation.selectedSegment = 0
         tabs.selectTabViewItem(at: 0)
-        for primary in [launchButton!, createButton!] {
+        if let primary = launchButton {
             if #available(macOS 26.0, *) { primary.bezelStyle = .glass } else { primary.bezelStyle = .rounded }
             primary.controlSize = .large; primary.font = .boldSystemFont(ofSize: 15)
             primary.heightAnchor.constraint(equalToConstant: 44).isActive = true
@@ -600,21 +880,16 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             (primary as? NXDesignButton)?.primary = true
         }
         downloadButton = button("Download Game…", #selector(downloadGame))
-        exportButton = button("Export Multiplayer Save…", #selector(saveMultiplayerGame))
 
-        let actions = NSStackView(views: [leaveButton, copyButton, downloadButton, cancelTransferButton, NSView(), launchButton])
+        spectateButton = button("Spectate", #selector(spectateListed))
+        let actions = NSStackView(views: [leaveButton, spectateButton, downloadButton, cancelTransferButton, NSView(), launchButton])
+        actionBar = actions
         actions.spacing = 10
-        let statusHeading = label("Game Status"); statusHeading.font = .boldSystemFont(ofSize: 13)
-        let footer = NSStackView(views: [statusHeading, roomStatus, romMatch, status, transferProgress])
-        footer.orientation = .vertical; footer.alignment = .leading; footer.spacing = 10; footer.distribution = .fill
-        for view in [roomStatus, romMatch, status, transferProgress] {
-            view.widthAnchor.constraint(equalTo: footer.widthAnchor).isActive = true
-            view.setContentCompressionResistancePriority(.required, for: .vertical)
-            view.setContentHuggingPriority(.required, for: .vertical)
-        }
-        designNavigation = ["Host Game", "Join Game", "Relays", "Settings"].enumerated().map { index, title in
+        designNavigation = ["Host Game", "Join Game", "Relays", "Profile", "Settings"].enumerated().map { index, title in
             let button = NXDesignButton(title: title, target: nil, action: nil)
             button.tabStyle = true; button.filledTab = true; button.selected = index == 0
+            let symbol = ["plus.circle", "person.2", "network", "person.crop.circle", "gearshape"][index]
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             button.handler = { [weak self, weak button] in
                 guard let self else { return }
                 self.navigation.selectedSegment = index
@@ -625,84 +900,300 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             return button
         }
         let navigationSurface = NSStackView(views: designNavigation)
-        navigationSurface.spacing = 28
-        // Keep actions as floating native glass controls, not a full-width glass slab.
-        let actionSurface = actions
-        actions.alignment = .centerY
-        actions.heightAnchor.constraint(equalToConstant: 48).isActive = true
-        for control in [leaveButton, copyButton, downloadButton, cancelTransferButton].compactMap({ $0 }) {
-            control.controlSize = .large
-            if #available(macOS 26.0, *) { control.bezelStyle = .glass }
-        }
-        let saveNote = NSStackView(views: [label("The host’s multiplayer game saves automatically."), exportButton])
-        let statusPane = NSView()
-        footer.translatesAutoresizingMaskIntoConstraints = false; statusPane.addSubview(footer)
-        NSLayoutConstraint.activate([footer.topAnchor.constraint(equalTo: statusPane.topAnchor, constant: 14),
-            footer.leadingAnchor.constraint(equalTo: statusPane.leadingAnchor),
-            footer.trailingAnchor.constraint(equalTo: statusPane.trailingAnchor),
-            footer.bottomAnchor.constraint(lessThanOrEqualTo: statusPane.bottomAnchor, constant: -8)])
-        let split = NSSplitView(); statusSplit = split; statusPaneView = statusPane; gameHeaderView = top; actionSurfaceView = actionSurface; saveNoteView = saveNote
-        split.isVertical = false; split.dividerStyle = .thin
-        split.delegate = self
-        split.addArrangedSubview(tabs); split.addArrangedSubview(statusPane)
-        let navigationRow = NSView()
-        navigationSurface.translatesAutoresizingMaskIntoConstraints = false; navigationRow.addSubview(navigationSurface)
+        navigationSurface.spacing = 4
+        navigationSurface.translatesAutoresizingMaskIntoConstraints = false
+        navigationRow.addSubview(navigationSurface)
         NSLayoutConstraint.activate([navigationSurface.centerXAnchor.constraint(equalTo: navigationRow.centerXAnchor),
             navigationSurface.topAnchor.constraint(equalTo: navigationRow.topAnchor),
             navigationSurface.bottomAnchor.constraint(equalTo: navigationRow.bottomAnchor)])
-        let stack = NSStackView(views: [navigationRow, top, split, actionSurface, saveNote])
-        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 18; stack.distribution = .fill
-        stack.translatesAutoresizingMaskIntoConstraints = false; panel.contentView!.addSubview(stack)
+        status.maximumNumberOfLines = 3
+        status.lineBreakMode = .byTruncatingTail
+        let stack = NSStackView(views: [navigationRow, top, tabs, transferProgress, status, actions])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        panel.contentView!.addSubview(stack)
+        for view in stack.arrangedSubviews {
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            if view !== tabs { view.setContentHuggingPriority(.required, for: .vertical) }
+        }
+        tabs.heightAnchor.constraint(greaterThanOrEqualToConstant: 144).isActive = true
+        tabs.setContentHuggingPriority(.defaultLow, for: .vertical)
+        tabs.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: panel.contentView!.leadingAnchor, constant: 24),
-            stack.topAnchor.constraint(equalTo: panel.contentView!.topAnchor, constant: 20),
+            stack.topAnchor.constraint(equalTo: panel.contentView!.topAnchor, constant: 12),
             stack.trailingAnchor.constraint(equalTo: panel.contentView!.trailingAnchor, constant: -24),
-            stack.bottomAnchor.constraint(equalTo: panel.contentView!.bottomAnchor, constant: -20),
-            navigationRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            top.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            split.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            split.heightAnchor.constraint(greaterThanOrEqualToConstant: 320),
-            actionSurface.widthAnchor.constraint(equalTo: stack.widthAnchor)])
-        split.setContentHuggingPriority(.defaultLow, for: .vertical)
+            stack.bottomAnchor.constraint(equalTo: panel.contentView!.bottomAnchor, constant: -18)])
         NXDesign.apply(to: panel)
-        panel.contentView?.layoutSubtreeIfNeeded()
-        layoutStatusSplit(split)
-        footer.setContentHuggingPriority(.required, for: .vertical)
-        footer.setContentCompressionResistancePriority(.required, for: .vertical)
-        tabs.delegate = self
         updateSelectedGame()
         refreshControls()
-        directoryTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
-                guard let self else { return }
-                guard self.panel.isVisible else { continue }
-                self.refreshArtwork()
-                // Public catalogs refresh only on opening or explicit request.
+    }
+    private func heading(_ text: String) -> NSTextField {
+        let field = label(text)
+        field.font = .boldSystemFont(ofSize: 19)
+        return field
+    }
+
+    private func choice(_ title: String, _ detail: String, symbol: String, index: Int) -> NSButton {
+        let control = NXHostChoice(title: title, target: self, action: #selector(selectHostMode(_:)))
+        control.tag = index
+        control.isBordered = false
+        control.wantsLayer = true
+        control.layer?.cornerRadius = 14
+        control.layer?.borderWidth = 1.5
+        control.heightAnchor.constraint(equalToConstant: 98).isActive = true
+        control.setAccessibilityLabel(title + ". " + detail)
+        control.imagePosition = .imageLeading
+        control.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 22, weight: .medium))
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        style.paragraphSpacing = 3
+        let text = NSMutableAttributedString(string: title, attributes: [
+            .font: NSFont.boldSystemFont(ofSize: 16), .foregroundColor: NXDesign.foreground])
+        text.append(NSAttributedString(string: "\n" + detail, attributes: [
+            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NXDesign.secondary]))
+        text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+        control.attributedTitle = text
+        hostChoices.append(control)
+        return control
+    }
+
+    @objc private func selectHostMode(_ sender: NSButton) {
+        guard room == nil, !busy else { return }
+        hostingMode.selectedSegment = sender.tag
+        if !directHosting { publicRoom.state = .on; refreshDirectory() }
+        refreshControls()
+    }
+
+    @objc private func openControls() {
+        guard panel.attachedSheet == nil else { return }
+        let editor = PrefControlsController()
+        let done = NXDesignButton(title: "Done", target: self, action: #selector(closeControls(_:)))
+        done.primary = true
+        done.keyEquivalent = "\u{1b}"
+        editor.doneButton = done
+        _ = editor.view
+        if let system = selectedROM?.game?.system?.systemIdentifier {
+            editor.preparePane(with: Notification(name: PreferencesWindowController.openPaneNotificationName, userInfo: [
+                PreferencesWindowController.userInfoPanelNameKey: "Controls",
+                PreferencesWindowController.userInfoSystemIdentifierKey: system]))
+        }
+        let sheet = NSWindow(contentViewController: editor)
+        sheet.title = "Controls"
+        sheet.styleMask = [.titled]
+        sheet.setContentSize(editor.viewSize)
+        NXDesign.apply(to: sheet)
+        panel.beginSheet(sheet)
+    }
+
+    @objc private func closeControls(_ sender: NSButton) {
+        if let sheet = sender.window, sheet.sheetParent === panel { panel.endSheet(sheet) }
+    }
+
+    @objc private func selectSection() {
+        if navigation.selectedSegment == 0 && standalonePublicAddress == nil { refreshStandaloneAddress() }
+        if navigation.selectedSegment == 3 {
+            hostName.stringValue = name.stringValue
+            profileStatus.stringValue = ""
+        }
+        refreshControls()
+        if (navigation.selectedSegment == 2 || (navigation.selectedSegment == 1 && joiningMode.selectedSegment == 0)) && !busy { refreshDirectory() }
+    }
+
+    @objc private func savePlayerProfile() {
+        let value = hostName.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty, value.count <= 24 else {
+            profileStatus.textColor = .systemOrange
+            profileStatus.stringValue = "Enter a player name of 1–24 characters."
+            return
+        }
+        name.stringValue = value
+        hostName.stringValue = value
+        defaults.set(value, forKey: prefix + "displayName")
+        profileStatus.textColor = .systemGreen
+        profileStatus.stringValue = "Profile saved"
+        refreshControls()
+    }
+
+    private func refreshJoinIdentity() {
+        let player = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        joinProfileButton?.title = player.isEmpty ? "Set Player Name…" : "Playing as " + player
+        let downloads = directHosting ? directShareROM.state : shareROM.state
+        let enabled = directHosting ? directSpectators : spectators.state == .on
+        let spectatorCount = directHosting ? directSpectatorLimit : spectatorLimit.indexOfSelectedItem + 1
+        let watching = enabled ? "Up to \(spectatorCount) \(spectatorCount == 1 ? "spectator" : "spectators")" : "Spectators off"
+        let identity = player.isEmpty ? "Set your player name in Profile" : "Hosting as " + player
+        let access = !directHosting && protectedRoom.state == .on ? " · Password required" : ""
+        hostSummary.stringValue = identity + "\nDownloads " + (downloads == .on ? "on" : "off") + " · " + watching + access
+    }
+
+    // Use draft controls so Cancel leaves the live host configuration intact.
+    @objc private func editHosting() {
+        guard !busy, room == nil || room?["role"] as? String == "host" else { return }
+        let direct = directHosting
+        let sheet = NSAlert()
+        sheet.messageText = "Hosting Settings"
+        sheet.informativeText = direct ? "Direct Connect uses two players and a six-digit code. Share it privately." :
+            "Public games are listed in the directory. Share any password separately."
+        let downloads = NSButton(checkboxWithTitle: "Allow game downloads", target: nil, action: nil)
+        downloads.state = direct ? directShareROM.state : shareROM.state
+        let secret = NSSecureTextField(string: password.stringValue)
+        secret.placeholderString = "Leave blank for open access"
+        let watch = NSButton(checkboxWithTitle: "Allow spectators", target: self, action: #selector(toggleWatchLimit(_:)))
+        watch.state = direct ? (directSpectators ? .on : .off) : spectators.state
+        let limit = NSPopUpButton()
+        limit.addItems(withTitles: spectatorLimit.itemTitles)
+        limit.selectItem(at: direct ? directSpectatorLimit - 1 : spectatorLimit.indexOfSelectedItem)
+        limit.isEnabled = watch.state == .on
+        draftLimit = limit
+        let count = NSPopUpButton()
+        count.addItems(withTitles: playerLimit.itemTitles)
+        count.selectItem(at: playerLimit.indexOfSelectedItem)
+        count.isEnabled = playerLimit.isEnabled
+        let port = NSTextField(string: hostPort.stringValue)
+        let roomName = NSTextField(string: title.stringValue)
+        roomName.placeholderString = "Use game name"
+        let relay = NSPopUpButton()
+        relay.menu = relayPicker.menu?.copy() as? NSMenu
+        relay.selectItem(at: relayPicker.indexOfSelectedItem)
+        var fields: [NSView] = []
+        if direct {
+            fields += [fieldGroup("UDP port", port), watch, fieldGroup("Spectator limit", limit),
+                       label("Share the separate watch code from the lobby. Spectators need a matching local game.")]
+        } else {
+            if room == nil {
+                fields += [fieldGroup("Room name", roomName), fieldGroup("Lobby password (optional)", secret),
+                           fieldGroup("Relay Fallback", relay), fieldGroup("Players", count)]
             }
+            fields += [watch, fieldGroup("Spectator limit", limit)]
+        }
+        fields += [downloads, label(direct ? "Players with the code can download directly from you." :
+                                    "Transfers require your approval. Spectators need a local copy.")]
+        let form = NSStackView(views: fields)
+        form.orientation = .vertical
+        form.alignment = .leading
+        form.spacing = 10
+        form.widthAnchor.constraint(equalToConstant: 390).isActive = true
+        for field in fields { field.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true }
+        form.frame.size = form.fittingSize
+        sheet.accessoryView = form
+        sheet.addButton(withTitle: "Save Settings")
+        sheet.addButton(withTitle: "Cancel")
+        let originalRoom = room?["id"] as? String
+        sheet.beginSheetModal(for: panel) { [weak self] answer in
+            guard let self, answer == .alertFirstButtonReturn, originalRoom == self.room?["id"] as? String else { return }
+            if direct {
+                guard let number = Int(port.stringValue), (1024...65535).contains(number) else {
+                    self.status.stringValue = "Enter a UDP port from 1024 to 65535."
+                    return
+                }
+                self.hostPort.stringValue = String(number)
+                self.directShareROM.state = downloads.state
+                self.directSpectators = watch.state == .on
+                self.directSpectatorLimit = limit.indexOfSelectedItem + 1
+            } else {
+                if self.room == nil {
+                    guard secret.stringValue.count <= 128 else {
+                        self.status.stringValue = "Use a password of at most 128 characters."
+                        return
+                    }
+                    self.password.stringValue = secret.stringValue
+                    self.protectedRoom.state = secret.stringValue.isEmpty ? .off : .on
+                    self.title.stringValue = roomName.stringValue
+                    self.playerLimit.selectItem(at: count.indexOfSelectedItem)
+                    let relayID = relay.selectedItem?.representedObject as? String
+                    let item = self.relayPicker.itemArray.first { ($0.representedObject as? String) == relayID }
+                    self.relayPicker.select(item ?? self.relayPicker.itemArray.first)
+                    self.selectRelay()
+                }
+                self.shareROM.state = downloads.state
+                self.spectators.state = watch.state
+                self.spectatorLimit.selectItem(at: limit.indexOfSelectedItem)
+                self.defaults.set(watch.state == .on, forKey: self.prefix + "spectators")
+                self.defaults.set(limit.indexOfSelectedItem + 1, forKey: self.prefix + "spectatorLimit")
+            }
+            let key = direct ? "directDownloads" : "publicDownloads"
+            self.defaults.set(downloads.state == .on, forKey: self.prefix + key)
+            self.optionsChanged()
+            if originalRoom != nil { self.updateHost() }
         }
     }
-    func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
-        // Switching tabs uses the cached catalog; explicit Refresh fetches changes.
+    private weak var draftLimit: NSPopUpButton?
+    @objc private func toggleWatchLimit(_ sender: NSButton) { draftLimit?.isEnabled = sender.state == .on }
+
+    @objc private func enterInvite() {
+        guard !busy, room == nil else { return }
+        guard (try? displayName()) != nil else { showProfile(); return }
+        let sheet = NSAlert()
+        sheet.messageText = "Join by Invite Code"
+        invite.stringValue = ""
+        joinPassword.stringValue = ""
+        joinRole.selectItem(at: 0)
+        let form = NSStackView(views: [fieldGroup("Invite code", invite), fieldGroup("Lobby password (if required)", joinPassword),
+                                       fieldGroup("Join as", joinRole)])
+        form.orientation = .vertical
+        form.widthAnchor.constraint(equalToConstant: 330).isActive = true
+        for field in form.arrangedSubviews { field.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true }
+        form.frame.size = form.fittingSize
+        sheet.accessoryView = form
+        sheet.addButton(withTitle: "Join Lobby")
+        sheet.addButton(withTitle: "Cancel")
+        sheet.beginSheetModal(for: panel) { [weak self] response in
+            guard let self else { return }
+            defer {
+                self.invite.stringValue = ""
+                self.joinPassword.stringValue = ""
+                self.joinRole.selectItem(at: 0)
+                self.refreshControls()
+            }
+            guard response == .alertFirstButtonReturn else { return }
+            guard self.invite.stringValue.range(of: "^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$", options: .regularExpression) != nil else {
+                self.status.stringValue = "Enter the eight-character invite code."
+                return
+            }
+            self.joinInvite()
+        }
+    }
+
+    @objc private func joiningModeChanged() {
         refreshControls()
+        status.stringValue = ""
+        if joiningMode.selectedSegment == 0 { refreshDirectory() }
     }
-    @objc private func selectSection() {
-        tabs.selectTabViewItem(at: navigation.selectedSegment)
-        refreshJoinIdentity()
-        refreshControls()
-    }
-    private func refreshJoinIdentity() {
-        let value = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        joinIdentity.stringValue = value.isEmpty ? "Your name is not set. Enter a player name above before joining." : "Joining as \(value)"
-    }
-    @objc private func optionsChanged() { hostOptionsDirty = room?["role"] as? String == "host"; refreshControls() }
+    @objc private func optionsChanged() { refreshControls() }
     private func refreshControls() {
-        guard panel != nil else { return }
-        for (index, button) in designNavigation.enumerated() { button.selected = index == navigation.selectedSegment }
+        guard panel != nil, actionBar != nil else { return }
+        if room != nil { hostingMode.selectedSegment = standaloneConfiguration == nil ? 1 : 0 }
+        hostingMode.isEnabled = !busy && room == nil && gameProcess == nil
+        joiningMode.isEnabled = !busy && room == nil && gameProcess == nil
+        for control in hostChoices {
+            let selected = control.tag == hostingMode.selectedSegment
+            control.isEnabled = hostingMode.isEnabled
+            control.contentTintColor = selected ? NXDesign.accent : NXDesign.secondary
+            control.layer?.borderColor = (selected ? NXDesign.accent : NXDesign.border).cgColor
+            control.layer?.backgroundColor = (selected ? NXDesign.accent.withAlphaComponent(0.13) : NXDesign.sidebar).cgColor
+            (control as? NXHostChoice)?.chosen = selected
+            control.setAccessibilitySelected(selected)
+        }
+        let directJoin = joiningMode.selectedSegment == 1
+        for field in [directAddress as NSTextField, directCode, directPort] { field.isEnabled = !busy && room == nil }
+        for view in lobbyJoiningViews { view.isHidden = directJoin }
+        directFields.isHidden = !directJoin
+        joinProfileButton.isHidden = directJoin
+        publicGames.isHidden = directJoin || listedRooms.isEmpty
+        emptyGames.isHidden = directJoin || !listedRooms.isEmpty || directoryRefreshing || !catalogMessage.isEmpty
+        publicCount.stringValue = directoryRefreshing ? "Refreshing…" : listedRooms.isEmpty ? "No open games" : "\(listedRooms.count) open games"
+        relayCount.stringValue = "\(relays.count) registered relay" + (relays.count == 1 ? "" : "s")
         updatePageLayout()
+        chooseButton.isHidden = room != nil
+        if !hero.isHidden { refreshGameHeader() }
         roomStatus.isHidden = roomStatus.stringValue.isEmpty
         romMatch.isHidden = romMatch.stringValue.isEmpty
         for button in operationButtons { button.isEnabled = !busy }
         shareROM.isEnabled = !busy && gameProcess == nil
+        directShareROM.isEnabled = !busy && room == nil && gameProcess == nil
         resumeGameButton.isEnabled = !busy && room == nil && gameProcess == nil
         resumeLabel.isHidden = resumeURL == nil
         newGameButton.isHidden = resumeURL == nil
@@ -714,26 +1205,46 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         let transferPending = transferProcess != nil || room?["state"] as? String == "transferring" || transferState == "pending" || transferState == "approved"
         let creatingRoom = room == nil && navigation.selectedSegment == 0
         let joiningRoom = room == nil && navigation.selectedSegment == 1
-        let hasInvite = !invite.stringValue.isEmpty
         let selectedHost = listedRooms.indices.contains(roomList.selectedRow) ? listedRooms[roomList.selectedRow] : nil
-        let joinTitle = hasInvite ? "Join by Code" : selectedHost.map { "Join " + String(($0["host_name"] as? String ?? $0["title"] as? String ?? "Host").prefix(32)) } ?? "Join Game"
-        launchButton.title = creatingRoom ? "Create Room" : joiningRoom ? joinTitle : gameConnected ? "Connected" : (gameLaunching || gameProcess != nil) ? "Connecting…" : waitingForHost ? "Waiting for host to start…" : isHost ? "Start Game" : "Connect to Game"
+        let needsProfile = (try? displayName()) == nil
+        spectateButton.isHidden = !joiningRoom || directJoin || selectedHost?["allow_spectators"] as? Bool != true
+        spectateButton.isEnabled = !busy && !needsProfile
+        launchButton.title = creatingRoom ? (directHosting ? "Open Direct Lobby →" : "Open Public Lobby →") :
+            joiningRoom ? "Join Lobby →" : gameConnected ? "Connected" : (gameLaunching || gameProcess != nil) ? "Connecting…" :
+            waitingForHost ? "Waiting for host…" : isHost ? "Start Game" : "Retry Connection"
+        let inlineProfile = joiningRoom && directJoin
+        if (creatingRoom || joiningRoom) && needsProfile && !inlineProfile { launchButton.title = "Set Player Name…" }
+        leaveButton.isHidden = room == nil
+        leaveButton.title = isHost ? "Close Lobby" : "Leave Lobby"
         playerLimit.isEnabled = !busy && room == nil && gameProcess == nil && selectedROM?.game?.system?.systemIdentifier == "openemu.system.snes"
         relayPicker.isEnabled = !busy && room == nil && gameProcess == nil
-        launchButton.isEnabled = !busy && gameProcess == nil && (creatingRoom ? selectedROM != nil : joiningRoom ? (!name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (hasInvite || selectedHost != nil)) : room != nil && !waitingForPlayer && !waitingForHost && !transferPending && verifiedSHA != nil)
-        launchButton.isHidden = navigation.selectedSegment > 1
+        launchButton.isEnabled = !busy && gameProcess == nil && (creatingRoom ? (needsProfile || selectedROM != nil) : joiningRoom ? (needsProfile || directJoin || selectedHost != nil) : room != nil && (standaloneConfiguration != nil || (!waitingForPlayer && !waitingForHost)) && !transferPending && verifiedSHA != nil)
+        if inlineProfile {
+            let tooLong = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).count > 24
+            profileHint.stringValue = tooLong ? "Use up to 24 characters for your player name." : "This name is saved in your Network Play profile."
+            profileHint.textColor = tooLong ? .systemOrange : NXDesign.secondary
+            if needsProfile || tooLong { launchButton.isEnabled = false }
+        }
+        let awaitingAutoJoin = room?["role"] as? String == "guest" && standaloneConfiguration == nil &&
+            (guestLaunch.sessionID == nil || guestLaunch.pending != nil)
+        launchButton.isHidden = room == nil ? navigation.selectedSegment > 1 : (waitingForHost || awaitingAutoJoin || gameProcess != nil || verifiedSHA == nil)
+        if room?["role"] as? String == "spectator", gameProcess == nil { launchButton.title = "Watch Game" }
+        if standaloneConfiguration != nil, gameProcess != nil {
+            launchButton.isHidden = !isHost || gameConnected || directStartSent
+            launchButton.title = "Start Game"
+            launchButton.isEnabled = directReady && !busy && !directStartSent && isHost
+        }
         launchButton.keyEquivalent = launchButton.isEnabled && !launchButton.isHidden ? "\r" : ""
-        launchButton.toolTip = waitingForPlayer ? "Waiting for all selected players to join before starting." : nil
+        launchButton.toolTip = waitingForPlayer && !directReady ? "Waiting for all selected players to join before starting." : nil
+        if inlineProfile && needsProfile { launchButton.toolTip = "Enter a player name to join." }
         updateConnectPulse(launchButton.isEnabled && room != nil && !gameConnected)
-        createButton.isEnabled = !busy && room == nil && gameProcess == nil
-        joinButton.isEnabled = !busy && room == nil && gameProcess == nil
-        browseJoinButton.isEnabled = !busy && room == nil && gameProcess == nil && listedRooms.indices.contains(roomList.selectedRow)
+        copyWatchButton.isHidden = !isHost || standaloneConfiguration?["watch_code"] == nil
+        copyWatchButton.isEnabled = !busy
         copyButton.isHidden = room?["role"] as? String != "host"
-        copyButton.isEnabled = !busy && room?["role"] as? String == "host" && room?["invite_code"] is String
+        copyButton.isEnabled = !busy && room?["role"] as? String == "host" && (room?["invite_code"] is String || standaloneConfiguration != nil)
         leaveButton.isEnabled = !busy && room != nil
-        updateButton.isHidden = !isHost || !hostOptionsDirty
-        updateButton.isEnabled = !busy && isHost && hostOptionsDirty
-        createButton.isHidden = room != nil
+        updateButton.isHidden = standaloneConfiguration != nil || !isHost || gameProcess != nil
+        updateButton.isEnabled = standaloneConfiguration == nil && !busy && isHost
         downloadButton.isHidden = room == nil || isHost || room?["role"] as? String == "spectator" || verifiedSHA != nil || room?["allow_downloads"] as? Bool != true
         downloadButton.isEnabled = !busy && !transferPending && room?["state"] as? String != "playing"
         exportButton.isHidden = currentAutosaveURL == nil
@@ -741,7 +1252,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         chooseButton.isEnabled = !busy && room == nil; saveButton.isEnabled = !busy && room == nil
         endpoint.isEnabled = !busy && room == nil; name.isEnabled = !busy && room == nil; hostName.isEnabled = name.isEnabled
         refreshJoinIdentity()
-        let editable = !busy && (room == nil || isHost)
+        let editable = !busy && standaloneConfiguration == nil && (room == nil || isHost)
         for control in [publicRoom, protectedRoom, spectators, shareROM] { control.isEnabled = editable }
         title.isEnabled = editable && (room?["occupancy"] as? Int ?? 1) < 2
         password.isEnabled = editable && protectedRoom.state == .on && (room?["occupancy"] as? Int ?? 1) < 2
@@ -764,71 +1275,71 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             launchButton.layer?.add(pulse, forKey: "connectReady")
         }
     }
-    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { 420 }
-    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat { max(420, splitView.bounds.height - 110) }
-    func splitView(_ splitView: NSSplitView, canCollapseSubview subview: NSView) -> Bool { false }
-    func splitView(_ sender: NSSplitView, resizeSubviewsWithOldSize oldSize: NSSize) {
-        layoutStatusSplit(sender)
-    }
-    func splitViewDidResizeSubviews(_ notification: Notification) {
-        guard !arrangingStatus, let split = statusSplit, let pane = statusPaneView, !pane.isHidden,
-              NSApp.currentEvent?.type == .leftMouseDragged else { return }
-        savedStatusHeight = max(110, pane.frame.height)
-    }
-    private func layoutStatusSplit(_ split: NSSplitView) {
-        guard !arrangingStatus, let pane = statusPaneView else { return }
-        arrangingStatus = true
-        defer { arrangingStatus = false }
-        let size = split.bounds.size
-        if pane.isHidden {
-            tabs.frame = NSRect(origin: .zero, size: size)
+    private func updatePageLayout() {
+        let active = room != nil
+        for button in designNavigation { button.isEnabled = !busy && !active }
+        let index = active ? 5 : navigation.selectedSegment
+        for (position, button) in designNavigation.enumerated() {
+            button.selected = position == index
+            button.setAccessibilitySelected(button.selected)
+        }
+        if let focused = panel.firstResponder as? NXDesignButton,
+           designNavigation.contains(focused), !focused.selected {
+            panel.makeFirstResponder(active ? nil : designNavigation[index])
+        }
+        if tabs.selectedTabViewItem !== tabs.tabViewItem(at: index) {
+            tabs.selectTabViewItem(at: index)
+            if !active && !busy {
+                status.stringValue = index == 0 ? "You’ll start the game from the lobby." : ""
+            }
+        }
+        navigationRow.isHidden = active
+        hero.isHidden = !active && index != 0
+        actionBar.isHidden = !active && index > 1
+        let publicLobby = room?["visibility"] as? String == "public"
+        let lobbyTitle = standaloneConfiguration != nil ? "Direct Lobby" : publicLobby ? "Public Lobby" : "Game Lobby"
+        panel.nxCenteredTitle(active ? lobbyTitle : "Network Play")
+        guard let room else { return }
+        let count = standaloneConfiguration != nil && (gameConnected || directReady || directPlayerStatus.hasPrefix("Players connected: 2/2")) ? 2 : room["occupancy"] as? Int ?? 1
+        let capacity = min(5, max(2, room["capacity"] as? Int ?? 2))
+        let names = room["player_names"] as? [[String: Any]] ?? []
+        let localSlot = room["player_slot"] as? Int ?? (room["role"] as? String == "host" ? 0 : 1)
+        let spectator = room["role"] as? String == "spectator"
+        let latency = liveRTT >= 0 ? "   ·   \(liveRTT) ms" : ""
+        let audience = standaloneConfiguration != nil
+            ? (spectator ? "   ·   Watching" : "")
+            : room["allow_spectators"] as? Bool == true ? "   ·   \(room["spectators"] as? Int ?? 0) watching" : "   ·   Spectators off"
+        lobbyHeading.stringValue = "Players · \(count)/\(capacity)" + latency + audience
+        if standaloneConfiguration != nil && !directPlayerStatus.isEmpty {
+            lobbyPlayers.stringValue = directPlayerStatus.components(separatedBy: "\n").dropFirst().joined(separator: "\n\n")
             return
         }
-        let statusHeight = min(savedStatusHeight, max(110, size.height - 421))
-        let topHeight = max(0, size.height - statusHeight - split.dividerThickness)
-        tabs.frame = NSRect(x: 0, y: 0, width: size.width, height: topHeight)
-        pane.frame = NSRect(x: 0, y: topHeight + split.dividerThickness, width: size.width, height: statusHeight)
-    }
-    private func updatePageLayout() {
-        guard let split = statusSplit, let pane = statusPaneView else { return }
-        let gamePage = navigation.selectedSegment < 2
-        let changingPageKind = pane.isHidden == gamePage
-        gameHeaderView?.isHidden = !gamePage
-        actionSurfaceView?.isHidden = !gamePage
-        saveNoteView?.isHidden = !gamePage
-        pane.isHidden = !gamePage
-        panel.contentMinSize = NSSize(width: 840, height: gamePage ? 840 : 700)
-        if changingPageKind {
-            panel.contentView?.layoutSubtreeIfNeeded()
-            layoutStatusSplit(split)
+        var rows = (0..<capacity).map { slot -> String in
+            let player = names.first { $0["slot"] as? Int == slot }?["name"] as? String
+            let role = slot == 0 ? "Host" : "Player \(slot + 1)"
+            if !spectator && slot == localSlot { return "\(name.stringValue)   ·   You · \(role)" }
+            if let player { return "\(player)   ·   \(role)" }
+            if standaloneConfiguration != nil && (slot == 0 || gameConnected) { return role }
+            return "＋   Waiting for player \(slot + 1)…"
         }
+        if spectator { rows.append("\(name.stringValue)   ·   You · Spectator") }
+        lobbyPlayers.stringValue = rows.joined(separator: "\n\n")
     }
+
     @objc private func primaryRoomAction() {
-        if room == nil {
-            if navigation.selectedSegment == 0 { createRoom() }
-            else if !invite.stringValue.isEmpty { joinInvite() }
-            else { joinListed() }
-        } else { launchGame() }
-    }
-    private func glassSurface(_ content: NSView, inset: CGFloat) -> NSView {
-        let surface: NSView
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView(); glass.cornerRadius = 20
-            let holder = NSView(); glass.contentView = holder; surface = glass
-            content.translatesAutoresizingMaskIntoConstraints = false; holder.addSubview(content)
-            NSLayoutConstraint.activate([content.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: inset),
-                content.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -inset),
-                content.topAnchor.constraint(equalTo: holder.topAnchor, constant: inset),
-                content.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -inset)])
-        } else {
-            let effect = NSVisualEffectView(); effect.material = .sidebar; effect.blendingMode = .withinWindow
-            surface = effect; content.translatesAutoresizingMaskIntoConstraints = false; effect.addSubview(content)
-            NSLayoutConstraint.activate([content.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: inset),
-                content.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -inset),
-                content.topAnchor.constraint(equalTo: effect.topAnchor, constant: inset),
-                content.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -inset)])
+        if standaloneConfiguration != nil, gameProcess != nil {
+            guard directReady, !directStartSent, room?["role"] as? String == "host", let networkInput else { return }
+            directStartSent = true
+            networkInput.startDirectGame()
+            refreshControls()
+            return
         }
-        return surface
+        if room != nil { launchGame(); return }
+        if (try? displayName()) == nil { showProfile(); return }
+        if navigation.selectedSegment == 0 {
+            if directHosting { hostStandalone() } else { createRoom() }
+        } else if joiningMode.selectedSegment == 1 { joinStandalone() }
+        else { joinListed() }
     }
     private func fail(_ message: String) -> NSError { NSError(domain: "NetworkPlay", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
     private func baseURL() throws -> URL {
@@ -851,7 +1362,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         guard #available(macOS 14.0, *) else { status.stringValue = "This Network Play preview requires macOS 14 or newer."; return }
         guard !busy, gameProcess == nil, let base = activeEndpoint, let id = room?["id"] as? String,
               let rom = selectedROM, !rom.isDeleted, rom.url != nil else { status.stringValue = "Choose your library game and join a room first."; return }
-        if room?["role"] as? String == "host" && (room?["occupancy"] as? Int ?? 1) < selectedPlayerCount {
+        if standaloneConfiguration == nil && room?["role"] as? String == "host" && (room?["occupancy"] as? Int ?? 1) < selectedPlayerCount {
             status.stringValue = "Share your invite and wait for the second player to join, then choose Start Game."; return
         }
         gameLaunching = true
@@ -869,13 +1380,24 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             process.standardInput = input; process.standardOutput = output; process.standardError = FileHandle.nullDevice
             var config: [String: Any] = ["endpoint": base.absoluteString, "room_id": id, "token": self.memberToken,
                                        "rom": url.path, "rollback": true, "connection": ["automatic", "direct", "relay"][self.route.indexOfSelectedItem], "audio_report": diagnostics.path, "delay": self.delay.indexOfSelectedItem + 1]
-            if let servers = try self.selectedSTUN() { config["stun_servers"] = servers }
-            if self.route.indexOfSelectedItem != 1 {
+            if self.standaloneConfiguration == nil, let servers = try self.selectedSTUN() { config["stun_servers"] = servers }
+            config["room_events_url"]=Bundle.main.object(forInfoDictionaryKey:"NXRoomEventsURL") as? String
+            if self.standaloneConfiguration == nil && self.route.indexOfSelectedItem != 1 && !(self.room?["relay_id"] as? String ?? "").isEmpty {
                 // Request room-scoped relay credentials once before play.
                 // Direct-only play does not request relay access.
                 config["relay_network"] = try await self.authorizeRelay(base, roomID: id)
             }
-            config["allow_rom_transfer"] = self.shareROM.state == .on
+            if let direct=self.standaloneConfiguration {
+                config.merge(direct){_,new in new}
+                config.removeValue(forKey:"connection");config.removeValue(forKey:"stun_servers")
+            }
+            config["allow_rom_transfer"] = self.standaloneConfiguration != nil ? self.directShareROM.state == .on : self.shareROM.state == .on
+            config["game_name"] = rom.game?.displayName ?? "Host game"
+            config["system_identifier"] = rom.game?.system?.systemIdentifier ?? ""
+            if let artworkURL=rom.game?.boxImage?.imageURL,let image=NSImage(contentsOf:artworkURL) {
+                let thumbnail=NSImage(size:NSSize(width:160,height:120),flipped:false){rect in image.draw(in:rect);return true}
+                if let tiff=thumbnail.tiffRepresentation,let bitmap=NSBitmapImageRep(data:tiff),let data=bitmap.representation(using:.jpeg,properties:[.compressionFactor:0.7]),data.count<=8192 {config["game_artwork"]=data.base64EncodedString()}
+            }
             self.currentAutosaveURL = nil
             if self.room?["role"] as? String == "host" {
                 let folder = URL.oeApplicationSupportDirectory.appendingPathComponent("Multiplayer Sessions/Autosaves", isDirectory: true)
@@ -885,7 +1407,12 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
                 if let resume = self.resumeURL { config["resume_path"] = resume.path }
             }
             guard let system = rom.game?.system?.plugin?.controller else { throw CocoaError(.fileReadUnknown) }
-            let controls = try NetworkInputResponder(system: system)
+            let managed = self.standaloneConfiguration != nil
+            config["managed_lobby"] = managed
+            let controls = try NetworkInputResponder(system: system, managedLobby: managed)
+            self.directReady = false
+            self.directStartSent = false
+            self.directPlayerStatus = ""
             var launched = false
             defer { if !launched { controls.stop() } }
             config["input_state_path"] = controls.inputURL.path
@@ -903,6 +1430,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
                     self.cancelProgress()
                     self.networkInput?.stop(); self.networkInput = nil
                     self.gameProcess = nil; self.gameStopping = false; self.gameConnected = false
+                    self.directReady = false; self.directStartSent = false; self.directPlayerStatus = ""
                     self.lastGameError = finalError ?? self.lastGameError
                     self.gameMessage = self.lastGameError ?? message
                     self.status.stringValue = self.gameMessage!; self.refreshControls()
@@ -912,7 +1440,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             try process.run(); self.gameProcess = process
             self.networkInput = controls; launched = true
             input.fileHandleForWriting.write(bytes); try? input.fileHandleForWriting.close()
-            self.gameMessage = "Opening network game. Waiting for the other player…"
+            self.gameMessage = managed ? "Waiting for the other player…" : "Opening network game. Waiting for the other player…"
             self.status.stringValue = self.gameMessage!
             self.monitorProgress(at: diagnostics, id: launchID)
         }
@@ -939,6 +1467,10 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
     private func applyProgress(_ progress: NetworkPlayProgress, id: UUID) {
         guard progressID == id, gameProcess != nil else { return }
         liveRoute = progress.networkRoute; liveRTT = progress.networkRTT
+        if standaloneConfiguration != nil {
+            directPlayerStatus = progress.connectionPlayers
+            directReady = progress.lobbyReady
+        }
         let connected = progress.confirmed > 0 || progress.videoFrames > 0
         if connected && !gameConnected {
             gameConnected = true
@@ -954,12 +1486,13 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         } else if progress.total > 0 {
             message = "Saved game loaded. Waiting for the other player…"
         } else {
-            message = "Waiting for the other player to start…"
+            message = standaloneConfiguration != nil && !progress.connectionStage.isEmpty ? progress.connectionStage : "Waiting for the other player to start…"
         }
         if !progress.saveError.isEmpty { lastGameError = "Multiplayer autosave failed: " + progress.saveError }
-        let connectionMessage = progress.lobbyReconnecting ? message + " Reconnecting to lobby…" : message
+        let connectionMessage = directReady ? (directStartSent ? "Starting game…" : "Both players are ready. Choose Start Game.") : progress.lobbyReconnecting ? message + " Reconnecting to lobby…" : message
         gameMessage = progress.saveError.isEmpty ? connectionMessage : connectionMessage + " Multiplayer autosave failed: " + progress.saveError
         status.stringValue = gameMessage!
+        if standaloneConfiguration != nil {renderRoom()}
         // The file is written before the completed-frame counter advances.
         // Refresh immediately, rather than waiting for the lobby heartbeat.
         if progress.saved != lastSavedFrame {
@@ -975,8 +1508,8 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             if let window { self?.panel.endSheet(window) }
         }
         window.contentViewController = browser
-        window.title = "Multiplayer Saves"
         window.styleMask = [.titled, .closable, .resizable]
+        window.nxCenteredTitle("Multiplayer Saves")
         window.setContentSize(NSSize(width: 760, height: 520))
         window.minSize = NSSize(width: 620, height: 360)
         browser.onResume = { [weak self, weak window] url in
@@ -1099,8 +1632,19 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         guard panel.makeFirstResponder(nil) else { return }
         busy = true; operationError = nil; status.stringValue = "Contacting lobby…"; refreshControls()
         Task { @MainActor in
-            defer { self.busy = false; self.refreshControls() }
+            defer {
+                self.busy = false
+                self.refreshControls()
+                if let id = self.closeAfterTransfer {
+                    self.closeAfterTransfer = nil
+                    if self.room?["id"] as? String == id { self.disconnectLobby(closeWindow: true) }
+                } else if self.retryWindowClose {
+                    self.retryWindowClose = false
+                    self.panel.performClose(nil)
+                }
+            }
             do { try await operation() } catch {
+                if self.closeAfterTransfer != nil { return }
                 self.operationError = error.localizedDescription
                 self.status.stringValue = error.localizedDescription
                 let alert = NSAlert()
@@ -1140,18 +1684,19 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         defaults.set(rom.objectID.uriRepresentation().absoluteString, forKey: prefix + "romID")
         updateSelectedGame()
         refreshControls()
-        status.stringValue = "Choose your host options, then Create Room. Your invite code appears after the room is created."
+        status.stringValue = "Choose who can join, then open the lobby to get your code."
         return true
     }
     private func updateSelectedGame() {
         let revision = UUID(); selectionRevision = revision
-        guard let rom = selectedROM else { gameValidation.stringValue = ""; refreshArtwork(); return }
-        refreshArtwork()
+        guard let rom = selectedROM else { gameValidation.stringValue = ""; refreshGameHeader(); return }
+        refreshGameHeader()
         gameValidation.textColor = .systemOrange
-        gameValidation.stringValue = "! Untested"
+        gameValidation.stringValue = ""
         let system = rom.game?.system?.systemIdentifier ?? ""
         guard ["openemu.system.snes", "openemu.system.nes", "openemu.system.sg", "openemu.system.gba"].contains(system) else {
             gameValidation.stringValue = "! Experimental — this system needs a netplay core adapter"
+            gameValidation.isHidden = false
             return
         }
         guard let source = rom.url else { return }
@@ -1167,24 +1712,23 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             if system == "openemu.system.snes", let entry = catalog?.games.first(where: { $0.rom_sha256 == sha && $0.runtime_profile == "snes9x-1.63-general-v2-abi1" && $0.status == "tested" }) {
                 self.gameValidation.stringValue = "✓ Tested — " + entry.notes
                 self.gameValidation.textColor = .secondaryLabelColor
+                self.gameValidation.isHidden = false
             } else {
-                self.gameValidation.stringValue = "! Untested — experimental netplay; synchronization and saves are not validated"
+                self.gameValidation.stringValue = ""
             }
         }
     }
-    private func refreshArtwork() {
+    private func refreshGameHeader() {
         guard let game = selectedROM?.game else {
+            gameSubtitle.stringValue = ""
             gameLabel.stringValue = room?["game"] as? String ?? "Choose a game from your library."
-            gameArtwork.image = NSImage(systemSymbolName: "gamecontroller", accessibilityDescription: "No cover artwork")
-            artworkKey = ""; return
+            gameValidation.isHidden = true
+            return
         }
+        gameValidation.isHidden = gameValidation.stringValue.isEmpty
+        let players = room?["capacity"] as? Int ?? (directHosting ? 2 : selectedPlayerCount)
+        gameSubtitle.stringValue = "\(game.system?.name ?? "Game") · \(players) players"
         gameLabel.stringValue = game.displayName
-        let url = game.boxImage?.imageURL
-        let stamp = url.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }?.timeIntervalSince1970 ?? 0
-        let key = game.objectID.uriRepresentation().absoluteString + (url?.path ?? "") + String(stamp)
-        guard key != artworkKey else { return }
-        artworkKey = key
-        gameArtwork.image = url.flatMap(NSImage.init(contentsOf:)) ?? NSImage(systemSymbolName: "gamecontroller", accessibilityDescription: "Artwork not available yet")
     }
     @objc private func chooseGame() {
         guard let context = OELibraryDatabase.default?.mainThreadContext else {
@@ -1235,13 +1779,13 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         var chosen: OEDBRom?
         if let match { chosen = games[match] }
         else {
-            let alert = NSAlert(); alert.messageText = "Matching game not found in your library"
+            let alert = NSAlert(); alert.messageText = "Game Required"
             alert.informativeText = "No readable library game matches the host’s SHA-256:\n\(expectedSHA)\n\nChoose a library game to verify it, or cancel and import the matching game first. Different revisions will not connect."
             alert.addButton(withTitle: "Choose Library Game…"); alert.addButton(withTitle: "Cancel")
-            if allowTransfer { alert.addButton(withTitle: "Join Room to Download…") }
+            if allowTransfer { alert.addButton(withTitle: "Download Game…") }
             let answer = alert.runModal()
             if allowTransfer && answer == .alertThirdButtonReturn {
-                selectedROM = nil; verifiedSHA = nil; refreshArtwork()
+                selectedROM = nil; verifiedSHA = nil; refreshGameHeader()
                 return false
             }
             guard answer == .alertFirstButtonReturn else { throw fail("Join cancelled. Import the matching game and try again. Expected SHA-256: \(expectedSHA)") }
@@ -1346,7 +1890,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
     private func hostOptions(newRoom: Bool) throws -> [String: Any] {
         var result: [String: Any] = ["allow_downloads": shareROM.state == .on, "allow_spectators": spectators.state == .on, "spectator_limit": spectatorLimit.indexOfSelectedItem + 1]
         if newRoom { result["capacity"] = selectedPlayerCount; result["game"] = selectedROM?.game?.displayName ?? "Network game" }
-        if newRoom || (room?["occupancy"] as? Int ?? 1) < 2 {
+        if newRoom {
             let enteredName = title.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             let gameName = selectedROM?.game?.displayName.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let roomName = enteredName.isEmpty ? String((gameName.isEmpty ? "Game with friends" : gameName + " with friends").prefix(64)) : enteredName
@@ -1365,8 +1909,12 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         perform {
             let base = try self.baseURL(); let username = try self.displayName()
             var body = try self.hostOptions(newRoom: true)
-            if self.relays.indices.contains(self.relayPicker.indexOfSelectedItem) {
-                body["relay_id"] = self.relays[self.relayPicker.indexOfSelectedItem]["id"]
+            let selected = self.selectedFallbackRelay
+            body["relay_opt_in"] = selected != nil
+            if let custom = selected?["broker_endpoint"] {
+                body["relay_endpoint"] = custom
+            } else {
+                body["relay_id"] = selected?["id"] ?? ""
             }
             body["username"] = username; let compatibility = try await self.identity(); body["compatibility"] = compatibility
             self.verifiedSHA = compatibility["rom_sha256"] as? String
@@ -1374,12 +1922,25 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             let response = try await self.api(base, "POST", "v1/rooms", body)
             try self.admit(response, tokenKey: "owner_token", base: base)
             self.password.stringValue = ""
+            self.protectedRoom.state = .off
         }
     }
-    private static func displayInvite(_ value: String) -> String {
-        let code = value.uppercased().filter { "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".contains($0) }
-        guard code.count > 4 && code.count <= 8 else { return code }
-        return String(code.prefix(4)) + "-" + String(code.dropFirst(4))
+    private static func displayInvite(_ value:String)->String {NXDeviceLink.inviteCode(value)}
+    private func formatEntry(_ field:NSTextField,_ formatter:(String)->String){
+        let editor=field.currentEditor(),raw=editor?.string ?? field.stringValue,formatted=formatter(editor?.string ?? field.stringValue)
+        guard raw != formatted else{return}
+        let range=editor?.selectedRange ?? NSRange(location:(raw as NSString).length,length:0)
+        func position(_ offset:Int)->Int {min((formatted as NSString).length,(formatter((raw as NSString).substring(to:min(offset,(raw as NSString).length))) as NSString).length)}
+        let start=position(range.location),end=position(NSMaxRange(range));field.stringValue=formatted
+        if let editor{editor.string=formatted;editor.selectedRange=NSRange(location:start,length:max(0,end-start))}
+    }
+    @objc private func standaloneAddressMode(_ sender:NSSegmentedControl){
+        guard let field=standaloneAddressField else{return}
+        standaloneAddresses[standaloneDNS ? 1:0]=field.stringValue
+        standaloneDNS=sender.selectedSegment==1
+        field.stringValue=standaloneAddresses[standaloneDNS ? 1:0]
+        field.placeholderString=standaloneDNS ? "Host DNS name, e.g. games.example.com":"Host IP address, e.g. 192.168.1.10"
+        formatEntry(field,standaloneDNS ? NXDeviceLink.dnsInput:NXDeviceLink.ipInput)
     }
     func controlTextDidChange(_ notification: Notification) {
         guard let field = notification.object as? NSTextField else { return }
@@ -1388,18 +1949,23 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             optionsChanged(); return
         }
         if field === password { optionsChanged(); return }
-        if field === name || field === hostName {
-            let value = field.stringValue
-            // Update only the other page's field; leave the active editor and
-            // any marked (input-method) text under AppKit's control.
-            let otherName = field === name ? hostName : name
-            if otherName.stringValue != value { otherName.stringValue = value }
-            defaults.set(value, forKey: prefix + "displayName")
-            refreshJoinIdentity(); refreshControls(); return
+        if field === hostName { profileStatus.stringValue = ""; return }
+        if field === name {
+            let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Do not rewrite the active field editor or persist an incomplete edit.
+            if (1...24).contains(value.count), (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
+                hostName.stringValue = value
+                defaults.set(value, forKey: prefix + "displayName")
+            }
+            refreshControls()
+            return
         }
+        if field === standaloneCodeField {formatEntry(field,Self.displayDirectCode);return}
+        if field === standaloneAddressField {formatEntry(field,standaloneDNS ? NXDeviceLink.dnsInput:NXDeviceLink.ipInput);return}
+        if field === standalonePortField {formatEntry(field,NXDeviceLink.portInput);return}
         guard field === invite else { return }
-        let formatted = Self.displayInvite(field.stringValue)
-        if field.stringValue != formatted { field.stringValue = formatted }
+        formatEntry(field,Self.displayInvite)
+        let formatted = field.stringValue
         if !formatted.isEmpty { roomList.deselectAll(nil) }
         refreshControls()
     }
@@ -1409,9 +1975,26 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         route.selectItem(at: 0)
         join(locator: ["invite_code": invite.stringValue], secret: joinPassword.stringValue, role: joinRole.indexOfSelectedItem)
     }
-    @objc private func joinListed() {
-        let index = roomList.selectedRow; guard listedRooms.indices.contains(index), let id = listedRooms[index]["id"] as? String else { return }
-        join(locator: ["room_id": id], secret: joinPassword.stringValue, role: joinRole.indexOfSelectedItem, lobby: (listedRooms[index]["relay_endpoint"] as? String).flatMap(URL.init(string:)))
+    @objc private func joinListed() { joinSelection(spectating: false) }
+    @objc private func spectateListed() { joinSelection(spectating: true) }
+    private func joinSelection(spectating: Bool) {
+        guard !busy, room == nil, listedRooms.indices.contains(roomList.selectedRow) else { return }
+        if (try? displayName()) == nil { showProfile(); return }
+        let listing = listedRooms[roomList.selectedRow]
+        guard let id = listing["id"] as? String, !spectating || listing["allow_spectators"] as? Bool == true else { return }
+        let base = (listing["relay_endpoint"] as? String).flatMap(URL.init(string:))
+        var secret = ""
+        if listing["requires_password"] as? Bool == true {
+            let prompt = NSAlert()
+            prompt.messageText = "Lobby password"
+            let input = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 26))
+            prompt.accessoryView = input
+            prompt.addButton(withTitle: spectating ? "Spectate" : "Join Lobby")
+            prompt.addButton(withTitle: "Cancel")
+            guard prompt.runModal() == .alertFirstButtonReturn else { return }
+            secret = input.stringValue
+        }
+        join(locator: ["room_id": id], secret: secret, role: spectating ? 1 : 0, lobby: base)
     }
     private func join(locator: [String: Any], secret: String, role: Int, lobby: URL? = nil) {
         guard room == nil, gameProcess == nil else { return }
@@ -1432,37 +2015,65 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             body["username"] = try self.displayName(); body["password"] = secret; body["role"] = role == 0 ? "player" : "spectator"
             body["compatibility"] = haveROM ? try await self.identity(expectedSHA: expected) : compatibility
             let response = try await self.api(base, "POST", "v1/join", body)
-            self.joinPassword.stringValue = ""; self.browsePassword.stringValue = ""
+            self.joinPassword.stringValue = ""
             try self.admit(response, tokenKey: "member_token", base: base)
             if !haveROM {
                 self.romMatch.stringValue = "! No matching ROM in your library. Download the game before connecting."
-                self.status.stringValue = "Joined the room. Choose Download Game to request a copy from the host."
+                self.status.stringValue = "Request the game from the host to continue."
+                let admittedID = self.room?["id"] as? String
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let admittedID, self.room?["id"] as? String == admittedID else { return }
+                    self.downloadGame()
+                }
             }
         }
     }
     @objc private func downloadGame() {
         guard !busy, let base = activeEndpoint, let compatibility = room?["compatibility"] as? [String: Any],
               let expected = compatibility["rom_sha256"] as? String, room?["allow_downloads"] as? Bool == true else { return }
+        guard let originalID = room?["id"] as? String else { return }
         let consent = NSAlert(); consent.messageText = "Download this game from the host?"
         consent.informativeText = "Only accept if you own the game and are authorized to receive this copy. The host must approve. The file is verified by SHA-256 and imported into your library without replacing your ROMs or saves."
         consent.addButton(withTitle: "I Own the Game — Request Download"); consent.addButton(withTitle: "Cancel")
         guard consent.runModal() == .alertFirstButtonReturn else { return }
         perform {
-            try await self.receiveROM(expectedSHA: expected.lowercased(), base: base)
+            guard let id = self.room?["id"] as? String, id == originalID else { throw self.fail("Lobby unavailable.") }
+            try await self.receiveROM(expectedSHA: expected.lowercased(), source: .lobby(base, id))
             _ = try await self.identity(expectedSHA: expected)
             self.romMatch.stringValue = "✓ Download complete — SHA-256 matches the host."
             self.status.stringValue = "Game imported. Waiting for the host to start."
         }
     }
     @objc private func cancelROMTransfer() { transferProcess?.terminate() }
-    private func receiveROM(expectedSHA: String, base: URL) async throws {
-        guard let id = room?["id"] as? String, let database = OELibraryDatabase.default else { throw fail("Room or library unavailable.") }
+    private struct DirectDownload {
+        let address: String
+        let port: Int
+        let code: String
+        let game: String
+        let profile: String
+    }
+
+    private enum DownloadSource {
+        case lobby(URL, String)
+        case direct(DirectDownload)
+    }
+
+    private func receiveROM(expectedSHA: String, source: DownloadSource) async throws {
+        guard let database = OELibraryDatabase.default else { throw fail("Library unavailable.") }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("NX-ROM-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let title = room?["game"] as? String ?? "Network Game"
+        let title: String
+        let profile: String
+        switch source {
+        case .lobby:
+            title = room?["game"] as? String ?? "Network Game"
+            profile = (room?["compatibility"] as? [String: Any])?["profile"] as? String ?? ""
+        case .direct(let request):
+            title = request.game
+            profile = request.profile
+        }
         let safeTitle = String(title.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || " -_".unicodeScalars.contains($0) }.prefix(100))
-        let profile = (room?["compatibility"] as? [String: Any])?["profile"] as? String ?? ""
         let fileExtension = profile.hasPrefix("oe1.nes.") ? ".nes" : profile.hasPrefix("oe1.sg.") ? ".gen" : profile.hasPrefix("oe1.gbalink.") ? ".gba" : ".sfc"
         let destination = directory.appendingPathComponent((safeTitle.isEmpty ? "Network Game" : safeTitle) + fileExtension)
         var importURL = destination
@@ -1478,17 +2089,30 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             guard !FileManager.default.fileExists(atPath: url.path) else { throw fail("Choose a new filename; downloads never replace existing ROMs.") }
             importURL = url
         }
-        status.stringValue = "Requesting permission from the host…"
-        _ = try await api(base, "POST", "v1/rooms/\(id)/rom-request", [:], token: memberToken)
         let progressURL = directory.appendingPathComponent("transfer-progress.json")
-        var launch: [String: Any] = ["endpoint": base.absoluteString, "room_id": id, "token": memberToken,
-                                   "rom_transfer_progress": progressURL.path, "require_rom_approval": true,
-                                   "receive_rom": destination.path, "expected_rom_sha256": expectedSHA,
-                                   "connection": "automatic", "headless": true]
-        if let servers = try selectedSTUN() { launch["stun_servers"] = servers }
-        launch["relay_network"] = try await authorizeRelay(base, roomID: id)
+        var launch: [String: Any] = ["rom_transfer_progress": progressURL.path, "receive_rom": destination.path,
+                                     "expected_rom_sha256": expectedSHA, "headless": true]
         let process = Process(), input = Pipe(), output = Pipe()
-        process.environment = try runtimeEnvironment(for: selectedROM?.game?.system?.systemIdentifier)
+        switch source {
+        case let .lobby(base, id):
+            status.stringValue = "Requesting permission from the host…"
+            _ = try await api(base, "POST", "v1/rooms/\(id)/rom-request", [:], token: memberToken)
+            launch["endpoint"] = base.absoluteString
+            launch["room_id"] = id
+            launch["token"] = memberToken
+            launch["require_rom_approval"] = true
+            launch["connection"] = "direct"
+            if let servers = try selectedSTUN() { launch["stun_servers"] = servers }
+            launch["room_events_url"] = Bundle.main.object(forInfoDictionaryKey: "NXRoomEventsURL") as? String
+            process.environment = try runtimeEnvironment(for: selectedROM?.game?.system?.systemIdentifier)
+            status.stringValue = "Waiting for host approval…"
+        case .direct(let request):
+            launch["direct_probe"] = true
+            launch["direct_address"] = request.address
+            launch["direct_port"] = request.port
+            launch["connection_key"] = request.code
+            status.stringValue = "Downloading directly from the host…"
+        }
         process.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/NetworkPlay/NetworkPlay.app/Contents/MacOS/emu-live")
         process.standardInput = input; process.standardOutput = output; process.standardError = FileHandle.nullDevice
         transferProcess = process
@@ -1509,7 +2133,6 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             }
         }
         defer { monitor.cancel(); transferProgress.stopAnimation(nil); transferProgress.isHidden = true; transferProcess = nil; cancelTransferButton.isHidden = true }
-        status.stringValue = "Waiting for host approval… You can cancel below."
         try process.run()
         try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: launch) + Data([10]))
         try input.fileHandleForWriting.close()
@@ -1540,17 +2163,21 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         romMatch.stringValue = "✓ ROM matches the host — SHA-256 verified."
         updateSelectedGame()
         defaults.set(rom.objectID.uriRepresentation().absoluteString, forKey: prefix + "romID")
-        _ = try await api(base, "POST", "v1/rooms/\(id)/rom-request", ["complete": true], token: memberToken)
+        if case let .lobby(base, id) = source {
+            _ = try await api(base, "POST", "v1/rooms/\(id)/rom-request", ["complete": true], token: memberToken)
+        }
     }
 
     private func admit(_ response: [String: Any], tokenKey: String, base: URL) throws {
         guard let room = response["room"] as? [String: Any], let token = response[tokenKey] as? String, room["id"] is String else { throw fail("The lobby returned an incomplete room.") }
-        hostOptionsDirty = false; gameMessage = nil; self.room = room; memberToken = token; activeEndpoint = base; renderRoom()
+        guestLaunch = NXGuestLaunch()
+        gameMessage = nil; self.room = room; memberToken = token; activeEndpoint = base; renderRoom()
+        roomHeartbeatNanoseconds = UInt64(min(60,max(10,response["heartbeat_seconds"] as? Int ?? 20))) * 1_000_000_000
         startRoomEvents(response["events_url"] as? String)
         heartbeatTask?.cancel()
         heartbeatTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(nanoseconds: self?.roomEventsConnected == true ? 20_000_000_000 : 3_000_000_000) } catch { return }
+                do { try await Task.sleep(nanoseconds: self?.roomEventsConnected == true && self?.waitingGuest != true ? (self?.roomHeartbeatNanoseconds ?? 20_000_000_000) : 3_000_000_000) } catch { return }
                 guard let self, self.room != nil else { return }
                 self.roomSocket?.sendPing { _ in }
                 if !self.busy { await self.heartbeat() }
@@ -1587,7 +2214,8 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
                         @unknown default: continue
                         }
                         guard let event = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                              event["room_id"] as? String == id else { continue }
+                              event["room_id"] as? String == id, event["type"] as? String != "signal_available" else { continue }
+                        if event["type"] as? String == "signal_available" {continue}
                         backoff = 1
                         // Fetch the authenticated view; events never contain room secrets.
                         await self.heartbeat()
@@ -1608,25 +2236,71 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
     }
     private func renderRoom() {
         guard let room else { roomStatus.stringValue = ""; return }
+        if let direct=standaloneConfiguration {
+            let addresses=room["role"] as? String == "host" ? standaloneAddressInfo.stringValue : "Host address: \(direct["direct_address"] ?? "")"
+            roomStatus.stringValue="Direct Connect · \(room["role"] as? String ?? "")\nGame: \(room["title"] as? String ?? "")\n\(addresses)\nUDP port: \(direct["direct_port"] ?? "") · Game code: \(Self.displayDirectCode(direct["connection_key"] as? String ?? ""))"
+            if let watch = direct["watch_code"] as? String {
+                roomStatus.stringValue += "\nWatch code: \(Self.displayDirectCode(watch))"
+            } else if room["role"] as? String == "spectator" {
+                roomStatus.stringValue = roomStatus.stringValue.replacingOccurrences(of: "Game code:", with: "Watch code:")
+            }
+            status.stringValue=gameMessage ?? "Opening direct connection…"
+            copyButton.title="Copy Connection Details";refreshControls();return
+        }
+        copyButton.title="Copy Invite"
         let role = room["role"] as? String ?? "member"
         roomStatus.stringValue = "\(room["title"] as? String ?? "Room") · \(role.capitalized)\nPlayers connected: \(room["occupancy"] as? Int ?? 1)/\(room["capacity"] as? Int ?? 2) · Spectators: \(room["spectators"] as? Int ?? 0)/\(room["spectator_limit"] as? Int ?? 0)"
-        if let code = room["invite_code"] as? String { roomStatus.stringValue += "\nInvite: \(Self.displayInvite(code))" }
+        if let code = room["invite_code"] as? String {
+            roomStatus.stringValue = (room["visibility"] as? String == "public" ? "Listed in Public Games" : "Invite only")
+            roomStatus.stringValue += room["requires_password"] as? Bool == true ? " · Share the password separately." : ""
+            roomStatus.stringValue += "\nInvite code   \(Self.displayInvite(code))"
+        }
         if let remaining = room["lifetime_remaining_seconds"] as? Int, remaining <= 900 {
             let minutes = max(0, Int(ceil(Double(remaining) / 60)))
             roomStatus.stringValue += "\nSession ends in \(minutes) minute\(minutes == 1 ? "" : "s"). Save and start a new room to continue."
         }
-        status.stringValue = gameMessage ?? (gameProcess == nil ? (role == "host" ? ((room["occupancy"] as? Int ?? 1) < selectedPlayerCount ? "You are hosting. Share your invite; waiting for all selected players." : "Players are in the room. Choose Start Game.") : (room["state"] as? String == "playing" ? "The host has started. Choose Connect to Game." : "You have joined the room. Waiting for the host to start the game.")) : "Network game window is open. Spectators are read-only.")
+        if role == "guest", guestLaunch.sessionID != nil, guestLaunch.pending == nil, gameProcess == nil, !gameLaunching {
+            status.stringValue = gameMessage ?? "The game is still running. Retry the connection or leave the lobby."
+            refreshControls()
+            return
+        }
+        let preparing = guestLaunch.sessionID == nil ? "Waiting for game session details…" : "Preparing to join the game…"
+        status.stringValue = gameMessage ?? (gameProcess == nil ? (role == "host" ? ((room["occupancy"] as? Int ?? 1) < selectedPlayerCount ? "You are hosting. Share your invite; waiting for all selected players." : "Players are in the room. Choose Start Game.") : (room["state"] as? String == "playing" ? preparing : "You have joined the room. Waiting for the host to start the game.")) : "Network game window is open. Spectators are read-only.")
         refreshControls()
     }
+    private var waitingGuest: Bool {
+        standaloneConfiguration == nil && room?["role"] as? String == "guest" &&
+        gameProcess == nil && (guestLaunch.sessionID == nil || guestLaunch.pending != nil)
+    }
+
+    private func connectReadyGuest() {
+        guard let id = guestLaunch.pending, !busy, !gameLaunching, gameProcess == nil,
+              transferProcess == nil, standaloneConfiguration == nil, panel.attachedSheet == nil,
+              let sha = (room?["compatibility"] as? [String:Any])?["rom_sha256"] as? String,
+              verifiedSHA == sha.lowercased(), selectedROM?.url != nil,
+              guestLaunch.claim(id) else { return }
+        gameMessage = nil
+        launchGame()
+    }
+
     private func heartbeat() async {
-        guard !heartbeatInFlight, let base = activeEndpoint, let id = room?["id"] as? String else { return }
+        guard standaloneConfiguration == nil, !heartbeatInFlight, let base = activeEndpoint, let id = room?["id"] as? String else { return }
         let token = memberToken
         heartbeatInFlight = true
         defer { heartbeatInFlight = false }
         do {
-            let result = try await api(base, "POST", "v1/rooms/\(id)/heartbeat", [:], token: token)
+            var result = try await api(base, "POST", "v1/rooms/\(id)/heartbeat", [:], token: token)
+            if NXGuestLaunch.needsSessionLookup(result) {
+                result = try await api(base, "GET", "v1/rooms/\(id)/session", token: token)
+            }
             guard room?["id"] as? String == id, memberToken == token, !busy else { return }
-            if let current = result["room"] as? [String: Any] { room = current; renderRoom(); offerROMRequest() }
+            if let current = result["room"] as? [String: Any] {
+                room = current
+                guestLaunch.update(result)
+                renderRoom()
+                offerROMRequest()
+                connectReadyGuest()
+            }
         } catch {
             guard room?["id"] as? String == id, memberToken == token, !busy else { return }
             let failure = error as NSError
@@ -1645,7 +2319,8 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
                                     "rom_transfer_progress": progressURL.path, "rom": rom.path, "serve_rom": true, "headless": true, "allow_rom_transfer": true,
                                     "connection": "automatic", "rollback": true, "delay": 3]
         if let servers = try selectedSTUN() { config["stun_servers"] = servers }
-        config["relay_network"] = try await authorizeRelay(base, roomID: roomID)
+        config["connection"]="direct"
+        config["room_events_url"]=Bundle.main.object(forInfoDictionaryKey:"NXRoomEventsURL") as? String
         if base.scheme == "http", ["127.0.0.1", "localhost"].contains(base.host ?? "") { config["local_test_mode"] = true }
         let process = Process(), input = Pipe(), output = Pipe()
         process.environment = try runtimeEnvironment(for: selectedROM.game?.system?.systemIdentifier)
@@ -1669,7 +2344,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         }
         defer { monitor.cancel() }
         defer { transferProcess = nil; cancelTransferButton.isHidden = true; transferProgress.stopAnimation(nil); transferProgress.isHidden = true }
-        status.stringValue = "Sending the ROM to the player. Waiting for verification and library import…"
+        status.stringValue = "Waiting for a direct connection to the player…"
         try process.run()
         try input.fileHandleForWriting.write(contentsOf: JSONSerialization.data(withJSONObject: config) + Data([10])); try input.fileHandleForWriting.close()
         let result = await Task.detached(priority: .utility) { () -> (Int32, Data) in
@@ -1725,7 +2400,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
     }
     func numberOfRows(in tableView: NSTableView) -> Int { tableView === roomList ? listedRooms.count : relays.count }
     func tableViewSelectionDidChange(_ notification: Notification) {
-        if notification.object as? NSTableView === roomList, roomList.selectedRow >= 0 { invite.stringValue = "" }
+        if panel.attachedSheet == nil, notification.object as? NSTableView === roomList, roomList.selectedRow >= 0 { invite.stringValue = "" }
         refreshControls()
     }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -1756,25 +2431,87 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         return cell
     }
     private func rebuildRelayPicker() {
-        let selected = defaults.string(forKey: prefix + "relayID") ?? "nx-west"
+        if !defaults.bool(forKey: prefix + "explicitRelayV2") {
+            defaults.set("", forKey: prefix + "relayID")
+            defaults.set(true, forKey: prefix + "explicitRelayV2")
+        }
+        let selected = defaults.string(forKey: prefix + "relayID") ?? ""
+        let personal = defaults.array(forKey: prefix + "personalRelays") as? [[String:String]] ?? []
+        for item in personal where !relays.contains(where: { $0["id"] == item["id"] }) {
+            relays.append(item)
+        }
+        relays.removeAll { ($0["id"] ?? "").isEmpty }
         relayPicker.removeAllItems()
-        for relay in relays { relayPicker.addItem(withTitle: "\(relay["name"] ?? "Relay") · \(relay["region"] ?? "")") }
-        if let index = relays.firstIndex(where: { $0["id"] == selected }) { relayPicker.selectItem(at: index) }
+        relayPicker.addItem(withTitle: "None")
+        for relay in relays {
+            let title = "\(relay["name"] ?? "Relay") · \(relay["region"] ?? "")"
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.representedObject = relay["id"]
+            relayPicker.menu?.addItem(item)
+            if relay["id"] == selected { relayPicker.select(item) }
+        }
         relayTable.reloadData()
     }
+    private var selectedFallbackRelay: [String: String]? {
+        guard let id = relayPicker.selectedItem?.representedObject as? String else { return nil }
+        return relays.first { $0["id"] == id }
+    }
     @objc private func selectRelay() {
-        guard room == nil, relays.indices.contains(relayPicker.indexOfSelectedItem) else { return }
-        defaults.set(relays[relayPicker.indexOfSelectedItem]["id"], forKey: prefix + "relayID")
-        status.stringValue = "Relay fallback selected. Automatic connections still try direct play first."
+        guard room == nil else { return }
+        let id = selectedFallbackRelay?["id"] ?? ""
+        defaults.set(id, forKey: prefix + "relayID")
+        status.stringValue = id.isEmpty ? "Relay fallback is off." : "Your chosen relay is an optional gameplay fallback. Files always transfer directly."
     }
     @objc private func useSelectedRelay() {
-        guard !busy, room == nil, gameProcess == nil, relays.indices.contains(relayTable.selectedRow) else { return }
-        relayPicker.selectItem(at: relayTable.selectedRow); selectRelay()
+        guard !busy, room == nil, gameProcess == nil, relays.indices.contains(relayTable.selectedRow),
+              let id = relays[relayTable.selectedRow]["id"],
+              let item = relayPicker.itemArray.first(where: { ($0.representedObject as? String) == id }) else { return }
+        relayPicker.select(item)
+        selectRelay()
+    }
+    @objc private func addRelay() {
+        guard room == nil else {status.stringValue="Leave the room before changing relay services.";return}
+        let dialog=NSAlert();dialog.messageText="Add Your Relay"
+        dialog.informativeText="Enter the HTTPS address of an OpenEmu-NX relay service you trust. It is saved on this Mac; registration is optional. File transfers never use it."
+        let field=NSTextField(string:"");field.placeholderString="https://relay.example.com"
+        field.frame=NSRect(x:0,y:0,width:380,height:28);dialog.accessoryView=field
+        dialog.addButton(withTitle:"Add Relay");dialog.addButton(withTitle:"Cancel")
+        guard dialog.runModal() == .alertFirstButtonReturn else{return}
+        guard var origin=URLComponents(string:field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)),origin.scheme == "https",let host=origin.host,host.contains("."),origin.user == nil,origin.password == nil,origin.query == nil,origin.fragment == nil,["","/"].contains(origin.path),field.stringValue.count<=280 else {status.stringValue="Enter an HTTPS relay origin, such as https://relay.example.com.";return}
+        origin.path="";guard let value=origin.string else{return}
+        var personal=defaults.array(forKey:prefix + "personalRelays") as? [[String:String]] ?? []
+        guard personal.count<16 else{status.stringValue="Up to 16 personal relays can be saved.";return}
+        let item=["id":"custom:"+value,"name":host,"region":"Personal relay","operator":"User added","broker_endpoint":value]
+        personal.removeAll{$0["id"]==item["id"]};personal.append(item)
+        defaults.set(personal,forKey:prefix + "personalRelays");defaults.set(true,forKey:prefix + "explicitRelayV2");defaults.set(item["id"],forKey:prefix + "relayID")
+        relays.removeAll{$0["id"]==item["id"]};relays.append(item);rebuildRelayPicker();selectRelay()
+    }
+    private func discoverDirectHost(address:String,port:Int,code:String) async throws -> [String:Any] {
+        let process=Process(),input=Pipe(),output=Pipe()
+        process.executableURL=Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/NetworkPlay/emu-live")
+        process.standardInput=input;process.standardOutput=output;process.standardError=FileHandle.nullDevice
+        try process.run()
+        try input.fileHandleForWriting.write(contentsOf:JSONSerialization.data(withJSONObject:["direct_probe":true,"direct_address":address,"direct_port":port,"connection_key":code])+Data([10]))
+        try input.fileHandleForWriting.close()
+        let result=await Task.detached(priority:.utility){let data=output.fileHandleForReading.readDataToEndOfFile();process.waitUntilExit();return (process.terminationStatus,data)}.value
+        guard result.1.count<=131072,let object=try JSONSerialization.jsonObject(with:result.1) as? [String:Any] else{throw fail("Invalid direct host response.")}
+        guard result.0==0 else{throw fail(object["error"] as? String ?? "Could not contact the direct host.")}
+        return object
+    }
+    @objc private func removeSavedRelay(){
+        guard room == nil,gameProcess == nil,relays.indices.contains(relayTable.selectedRow) else{return}
+        let id=relays[relayTable.selectedRow]["id"] ?? ""
+        guard id.hasPrefix("custom:") else{status.stringValue="Only your saved relays can be removed. Set Relay Fallback to None in Host Game to disable it.";return}
+        var personal=defaults.array(forKey:prefix+"personalRelays") as? [[String:String]] ?? []
+        personal.removeAll{$0["id"]==id};defaults.set(personal,forKey:prefix+"personalRelays")
+        if defaults.string(forKey:prefix+"relayID")==id{defaults.set("",forKey:prefix+"relayID")}
+        relays.removeAll{$0["id"]==id};rebuildRelayPicker();status.stringValue="Saved relay removed from this Mac."
     }
     @objc private func registerRelay() { if let url = directoryURL { NSWorkspace.shared.open(url) } }
     @objc private func refreshDirectory() {
         guard !directoryRefreshing else { return }
         directoryRefreshing = true
+        refreshControls()
         Task { @MainActor in
             defer { self.directoryRefreshing = false; self.refreshControls() }
             self.catalogMessage = ""
@@ -1783,7 +2520,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
                 let base = try self.baseURL()
                 let result = try await self.api(base, "GET", "v1/relays")
                 guard result["schema"] as? Int == 2, let items = result["relays"] as? [[String: Any]], items.count <= 100 else { throw self.fail("Invalid relay directory.") }
-                self.relays = items.compactMap { item in
+                self.relays = (self.defaults.array(forKey:self.prefix + "personalRelays") as? [[String:String]] ?? []) + items.compactMap { item in
                     guard let id = item["id"] as? String, let name = item["name"] as? String,
                           let region = item["region"] as? String, let operatorName = item["operator"] as? String else { return nil }
                     return ["id": id, "name": name, "region": region, "operator": operatorName, "endpoint": base.absoluteString]
@@ -1798,7 +2535,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
                 self.relayStatus = [base.absoluteString: "Registered"]
             } catch {
                 self.catalogMessage = "Catalog refresh failed: " + error.localizedDescription
-                if self.room == nil && !self.busy && self.operationError == nil { self.status.stringValue = self.catalogMessage }
+                if self.room == nil && !self.busy && self.operationError == nil && (self.navigation.selectedSegment == 2 || (self.navigation.selectedSegment == 1 && self.joiningMode.selectedSegment == 0)) { self.status.stringValue = self.catalogMessage }
                 return
             }
             let selected = self.listedRooms.indices.contains(self.roomList.selectedRow) ? self.listedRooms[self.roomList.selectedRow] : nil
@@ -1807,29 +2544,185 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             if let selected, let index = refreshedRooms.firstIndex(where: { $0["id"] as? String == selected["id"] as? String && $0["relay_endpoint"] as? String == selected["relay_endpoint"] as? String }) {
                 self.roomList.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
             }
+            if !refreshedRooms.isEmpty && self.roomList.selectedRow < 0 && self.invite.stringValue.isEmpty {
+                self.roomList.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+            }
             let offline = self.relayStatus.values.filter { $0 == "Unreachable" }.count
-            if self.room == nil && !self.busy && self.operationError == nil && self.navigation.selectedSegment == 1 { self.status.stringValue = self.catalogMessage + "\(self.listedRooms.count) public game(s) across \(self.relays.count) relay(s)." + (offline > 0 ? " \(offline) relay(s) could not be reached." : "") + " Choose Refresh Games to update the list." }
+            if self.room == nil && !self.busy && self.operationError == nil && self.navigation.selectedSegment == 1 && self.joiningMode.selectedSegment == 0 { self.status.stringValue = self.catalogMessage + "\(self.listedRooms.count) public game(s) across \(self.relays.count) relay(s)." + (offline > 0 ? " \(offline) relay(s) could not be reached." : "") + " Choose Refresh to update the list." }
         }
     }
     @objc private func updateHost() {
+        guard standaloneConfiguration == nil else{return}
         guard let base = activeEndpoint, let id = room?["id"] as? String else { return }
         perform {
             let options = try self.hostOptions(newRoom: false); self.password.stringValue = ""
             let result = try await self.api(base, "POST", "v1/rooms/\(id)/settings", options, token: self.memberToken)
-            self.room = result["room"] as? [String: Any]; self.hostOptionsDirty = false; self.renderRoom()
+            self.room = result["room"] as? [String: Any]; self.renderRoom()
         }
     }
+    private var standaloneLocalAddress:String {
+        var list:UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list)==0 else{return "Unavailable"};defer{freeifaddrs(list)}
+        var p=list
+        while let item=p {defer{p=item.pointee.ifa_next}
+            guard let a=item.pointee.ifa_addr,a.pointee.sa_family==UInt8(AF_INET),item.pointee.ifa_flags & UInt32(IFF_LOOPBACK)==0 else{continue}
+            var name=[CChar](repeating:0,count:Int(NI_MAXHOST))
+            if getnameinfo(a,socklen_t(a.pointee.sa_len),&name,socklen_t(name.count),nil,0,NI_NUMERICHOST)==0{return String(cString:name)}
+        };return "Unavailable"
+    }
+    @objc private func showHostingHelp(){
+        let help=NSAlert();help.messageText="Host without the lobby or relay"
+        help.informativeText="Choose a game and Direct Connect. Share the public IP, UDP port and six-digit game code with your friend. Use the local IP on the same network. On the host router, forward only that UDP port to the host device if Internet joining fails. Double NAT or carrier-grade NAT may need an ISP change or lobby-assisted play. Do not disable the firewall. A public-IP lookup does not prove the port can receive connections. The full guide ships in docs/HOSTING.md with this feature release."
+        help.addButton(withTitle:"OK");help.addButton(withTitle:"Project on GitHub")
+        if help.runModal() == .alertSecondButtonReturn {NSWorkspace.shared.open(URL(string:"https://github.com/csilvertooth/OpenEmu-NX")!)}
+    }
+    @objc private func hostStandalone(){configureStandalone(host:true)}
+    @objc private func joinStandalone(){configureStandalone(host:false)}
+    private func renderStandaloneAddress(){
+        let publicIP=standalonePublicAddress ?? (standaloneAddressLookup ? "Detecting…":"Unavailable")
+        standaloneAddressInfo.stringValue="Public IP: " + publicIP + "\nLocal IP: " + standaloneLocalAddress
+        if standaloneConfiguration != nil { renderRoom() }
+    }
+    @objc private func refreshStandaloneAddress(){
+        guard !standaloneAddressLookup else{return}
+        standaloneAddressLookup=true;renderStandaloneAddress()
+        Task {
+            defer{standaloneAddressLookup=false;renderStandaloneAddress()}
+            var request=URLRequest(url:URL(string:"https://checkip.amazonaws.com")!);request.timeoutInterval=5
+            do {let (data,response)=try await session.data(for:request)
+                guard (response as? HTTPURLResponse)?.statusCode==200,data.count<=64,let ip=String(data:data,encoding:.utf8)?.trimmingCharacters(in:.whitespacesAndNewlines) else{throw fail("Address lookup unavailable")}
+                var address=in_addr();guard ip.withCString({inet_pton(AF_INET,$0,&address)})==1 else{throw fail("Invalid address")}
+                standalonePublicAddress=ip
+            }catch{standalonePublicAddress="Unavailable — LAN play still works"}
+        }
+    }
+    nonisolated static func displayDirectCode(_ input:String)->String {NXDeviceLink.directCode(input)}
+    nonisolated static func newDirectCode()->String {displayDirectCode(String(format:"%06u",arc4random_uniform(1_000_000)))}
+    private func configureStandalone(host:Bool){
+        guard !busy,room == nil,gameProcess == nil,(!host || selectedROM != nil) else{status.stringValue="Choose a library game and leave the current room first.";return}
+        let secret = (host ? Self.newDirectCode() : directCode.stringValue)
+            .replacingOccurrences(of: "-", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let hostAddress = host ? "" : directAddress.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let udpPort = Int(host ? hostPort.stringValue : directPort.stringValue),
+              (1024...65535).contains(udpPort), secret.count == 6, secret.allSatisfy({ $0.isASCII && $0.isNumber }),
+              host || NXDeviceLink.validAddress(hostAddress, dns: standaloneDNS) else {
+            status.stringValue = "Enter a valid IP address or DNS name, UDP port (1024–65535) and six-digit game code."
+            return
+        }
+        if host && selectedPlayerCount > 2 && resumeURL != nil {
+            status.stringValue = "This save requires more than two players. Choose Public Game to resume."
+            return
+        }
+        if host && standalonePublicAddress == nil { refreshStandaloneAddress() }
+        playerLimit.selectItem(at: 0)
+        self.perform {
+            _ = try self.displayName()
+            var hostIdentity:[String:Any]?
+            var role = host ? "host" : "guest"
+            if !host {
+                self.status.stringValue="Contacting host and identifying its game…"
+                let manifest=try await self.discoverDirectHost(address:hostAddress,port:udpPort,code:secret)
+                guard let compatibility = manifest["compatibility"] as? [String: Any],
+                      let sha = compatibility["rom_sha256"] as? String, NXIncrementalSaveBackup.validHash(sha),
+                      let profile = compatibility["profile"] as? String else { throw self.fail("The host returned invalid game information.") }
+                if manifest["spectator"] as? Bool == true { role = "spectator" }
+                let allowTransfer = role == "guest" && manifest["allow_downloads"] as? Bool == true
+                let haveGame = try await self.matchLibraryGame(expectedSHA: sha, profile: profile, allowTransfer: allowTransfer)
+                if !haveGame {
+                    let game = String((manifest["game"] as? String ?? "Network Game").prefix(200))
+                    let consent = NSAlert()
+                    consent.messageText = "Download \(game) from the host?"
+                    consent.informativeText = "Only continue if you own the game and are authorized to receive it. The file is verified before import and existing games and saves are preserved."
+                    consent.addButton(withTitle: "I Own the Game — Download")
+                    consent.addButton(withTitle: "Cancel")
+                    guard allowTransfer, consent.runModal() == .alertFirstButtonReturn else {
+                        self.status.stringValue = "Download cancelled."
+                        return
+                    }
+                    let download = DirectDownload(address: hostAddress, port: udpPort, code: secret, game: game, profile: profile)
+                    try await self.receiveROM(expectedSHA: sha, source: .direct(download))
+                }
+                hostIdentity=compatibility
+                self.defaults.set(hostAddress,forKey:self.prefix+"lastDirectAddress");self.defaults.set(String(udpPort),forKey:self.prefix+"lastDirectPort");self.defaults.set(self.standaloneDNS,forKey:self.prefix+"lastDirectDNS")
+                let previous=self.defaults.stringArray(forKey:self.prefix+"recentDirectAddresses") ?? []
+                self.defaults.set(Array(([hostAddress]+previous.filter{$0 != hostAddress}).prefix(8)),forKey:self.prefix+"recentDirectAddresses")
+            }
+            let identity=try await self.identity(expectedSHA:hostIdentity?["rom_sha256"] as? String)
+            if let hostIdentity,!NSDictionary(dictionary:identity).isEqual(to:hostIdentity){throw self.fail("The matching game was found, but the host’s core or initial state differs. Use compatible builds.")}
+            self.verifiedSHA=identity["rom_sha256"] as? String
+            self.directPlayerStatus=""
+            self.standaloneConfiguration=["player_name":try self.displayName(),"direct_local_address":self.standaloneLocalAddress,"direct_public_address":self.standalonePublicAddress ?? "Unavailable","standalone":true,"standalone_role":role,"direct_address":hostAddress,"direct_port":udpPort,"connection_key":secret,"compatibility":identity]
+            if host && self.directSpectators {
+                var watchCode: String
+                repeat { watchCode = Self.newDirectCode().replacingOccurrences(of: "-", with: "") } while watchCode == secret
+                self.standaloneConfiguration?["watch_code"] = watchCode
+                self.standaloneConfiguration?["spectator_limit"] = self.directSpectatorLimit
+            }
+            self.room=["id":UUID().uuidString,"role":role,"title":self.selectedROM?.game?.displayName ?? "Standalone", "capacity":2,"occupancy":1,"state":"playing","compatibility":identity]
+            self.activeEndpoint=URL(string:"http://127.0.0.1")!;self.memberToken="";self.renderRoom()
+            DispatchQueue.main.async{[weak self] in self?.launchGame()}
+        }
+    }
+    @objc private func copyWatchInvite() {
+        guard let direct = standaloneConfiguration, let code = direct["watch_code"] as? String,
+              room?["role"] as? String == "host" else { return }
+        let invite = "\(standaloneAddressInfo.stringValue)\nUDP port: \(direct["direct_port"] ?? "")\nWatch code: \(Self.displayDirectCode(code))\nChoose Join Game → Direct Connect and enter the watch code."
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(invite, forType: .string)
+        status.stringValue = "Watch details copied. Spectators need a matching local game."
+    }
     @objc private func copyInvite() {
+        if let direct=standaloneConfiguration {
+            NSPasteboard.general.clearContents();NSPasteboard.general.setString("\(standaloneAddressInfo.stringValue)\nUDP port: \(direct["direct_port"] ?? "")\nGame code: \(Self.displayDirectCode(direct["connection_key"] as? String ?? ""))",forType:.string)
+            status.stringValue="Connection details copied. Share privately.";return
+        }
         guard room?["role"] as? String == "host", let code = room?["invite_code"] as? String else { return }
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(Self.displayInvite(code), forType: .string)
         status.stringValue = "Invite copied. Share the room password separately."
     }
-    @objc private func leaveRoom() {
+    private var retryWindowClose = false
+    private var closeAfterTransfer: String?
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === panel else { return true }
+        guard sender.attachedSheet == nil, closeAfterTransfer == nil else { return false }
+        // Creation and joining can finish after the user presses Command-W.
+        // Recheck membership when the pending operation completes.
+        if busy && transferProcess == nil {
+            retryWindowClose = true
+            return false
+        }
+        guard let id = room?["id"] as? String else { return !busy }
+        let hosting = room?["role"] as? String == "host"
+        let alert = NSAlert()
+        alert.messageText = hosting ? "Close this lobby?" : "Leave this lobby?"
+        var detail = hosting ? "Closing the lobby disconnects everyone." : "You’ll disconnect from this lobby."
+        if transferProcess != nil { detail += " The current transfer will stop." }
+        if gameConnected { detail += " The current network game will end." }
+        alert.informativeText = detail
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        let confirm = alert.addButton(withTitle: hosting ? "Close Lobby" : "Leave Lobby")
+        confirm.hasDestructiveAction = true
+        alert.beginSheetModal(for: sender) { [weak self] answer in
+            guard let self, answer == .alertSecondButtonReturn, self.room?["id"] as? String == id else { return }
+            if self.busy, let transfer = self.transferProcess {
+                self.closeAfterTransfer = id
+                if transfer.isRunning { self.cancelROMTransfer() }
+            } else {
+                self.disconnectLobby(closeWindow: true)
+            }
+        }
+        return false
+    }
+
+    @objc private func leaveRoom() { disconnectLobby(closeWindow: false) }
+
+    private func disconnectLobby(closeWindow: Bool) {
         guard !busy, let base = activeEndpoint, let id = room?["id"] as? String else { return }
         let token = memberToken
         let suffix = room?["role"] as? String == "host" ? "" : "/membership"
-        heartbeatTask?.cancel(); heartbeatTask = nil; stopRoomEvents()
         perform {
+            self.heartbeatTask?.cancel(); self.heartbeatTask = nil; self.stopRoomEvents()
             if let process = self.gameProcess {
                 self.gameStopping = true; self.cancelProgress()
                 self.gameMessage = "Leaving room and finishing the multiplayer save…"
@@ -1841,15 +2734,27 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
                     try await Task.sleep(nanoseconds: 100_000_000)
                 }
             }
+            var confirmed = true
             var message = "Left the room."
-            do { _ = try await self.api(base, "DELETE", "v1/rooms/\(id)\(suffix)", [:], token: token) }
+            do { if self.standaloneConfiguration == nil {_ = try await self.api(base, "DELETE", "v1/rooms/\(id)\(suffix)", [:], token: token)} }
             catch {
+                confirmed = false
                 message = "Disconnected from this Mac. The lobby could not confirm removal; the room membership will expire automatically."
             }
             let finalError = self.lastGameError
             self.clearRoom()
             if let finalError { message += " Game reported: " + finalError }
             self.gameMessage = message; self.status.stringValue = message
+            if closeWindow {
+                if !confirmed || finalError != nil {
+                    let warning = NSAlert()
+                    warning.messageText = confirmed ? "Game ended with an error" : "Lobby disconnect unconfirmed"
+                    warning.informativeText = message
+                    warning.addButton(withTitle: "OK")
+                    await warning.beginSheetModal(for: self.panel)
+                }
+                self.panel.close()
+            }
         }
     }
     private func clearRoom() {
@@ -1859,8 +2764,10 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         if let process = gameProcess { gameStopping = true; process.terminate() }
         heartbeatTask?.cancel(); heartbeatTask = nil; stopRoomEvents()
         liveRoute = "connecting"; liveRTT = -1
-        room = nil; memberToken = ""; activeEndpoint = nil
+        guestLaunch = NXGuestLaunch()
+        room = nil; memberToken = ""; activeEndpoint = nil; standaloneConfiguration=nil
         verifiedSHA = nil; romMatch.stringValue = ""
+        directCode.stringValue = ""
         renderRoom(); refreshControls()
     }
     private func selectedSTUN() throws -> [String]? {
@@ -1922,10 +2829,10 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
     @objc private func saveDefaults() {
         do {
             _ = try selectedSTUN()
+            let base = try baseURL()
             defaults.set(stunProvider.indexOfSelectedItem, forKey: prefix + "stunProvider")
             defaults.set(customSTUN.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: prefix + "customSTUN")
-            let base = try baseURL(); let user = try displayName()
-            defaults.set(user, forKey: prefix + "displayName"); defaults.set(base.absoluteString, forKey: prefix + "endpoint")
+            defaults.set(base.absoluteString, forKey: prefix + "endpoint")
             defaults.set(route.indexOfSelectedItem, forKey: prefix + "route"); defaults.set(delay.indexOfSelectedItem + 1, forKey: prefix + "delay")
             defaults.set(publicRoom.state == .on, forKey: prefix + "public"); defaults.set(protectedRoom.state == .on, forKey: prefix + "passwordRequired")
             defaults.set(spectators.state == .on, forKey: prefix + "spectators"); defaults.set(spectatorLimit.indexOfSelectedItem + 1, forKey: prefix + "spectatorLimit")
@@ -1935,7 +2842,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
     }
 }
 
-/// A searchable two-column view of the existing library; never imports or launches games.
+/// Browse systems, games and the current selection without launching or importing.
 @MainActor
 private final class NetworkPlayLibraryBrowser: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     private let roms: [OEDBRom]
@@ -1945,6 +2852,63 @@ private final class NetworkPlayLibraryBrowser: NSObject, NSTableViewDataSource, 
     private let games = NSTableView()
     private let search = NSSearchField()
     private let count = NSTextField(labelWithString: "")
+    private let artwork = NSImageView()
+    private let gameTitle = NSTextField(wrappingLabelWithString: "")
+    private let consoleName = NSTextField(labelWithString: "")
+    private let history = NSTextField(labelWithString: "")
+    private let summary = NSTextField(wrappingLabelWithString: "")
+
+    private func makeDetailsColumn() -> NSView {
+        artwork.imageScaling = .scaleProportionallyUpOrDown
+        artwork.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        artwork.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        gameTitle.font = .boldSystemFont(ofSize: 16)
+        consoleName.textColor = NXDesign.accent
+        consoleName.font = .systemFont(ofSize: 12, weight: .semibold)
+        history.font = .systemFont(ofSize: 12)
+        history.textColor = NXDesign.secondary
+        summary.font = .systemFont(ofSize: 12)
+        gameTitle.maximumNumberOfLines = 2
+        summary.maximumNumberOfLines = 4
+        let info = NSStackView(views: [artwork, gameTitle, consoleName, history, summary, NSView()])
+        info.orientation = .vertical
+        info.alignment = .leading
+        info.spacing = 7
+        info.distribution = .fill
+        for item in info.arrangedSubviews {
+            item.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            item.widthAnchor.constraint(equalTo: info.widthAnchor).isActive = true
+            if let field = item as? NSTextField {
+                field.preferredMaxLayoutWidth = 210
+                field.lineBreakMode = .byTruncatingTail
+                field.setContentHuggingPriority(.required, for: .vertical)
+            }
+        }
+        let column = NXContentSurface(content: info, inset: 14)
+        column.widthAnchor.constraint(equalToConstant: 238).isActive = true
+        artwork.heightAnchor.constraint(equalTo: column.heightAnchor, multiplier: 0.43).isActive = true
+        return column
+    }
+
+    private func updateDetails() {
+        let rom = visible.indices.contains(games.selectedRow) ? visible[games.selectedRow] : nil
+        choose.isEnabled = rom != nil
+        let game = rom?.game
+        let cover = game?.boxImage?.imageURL.flatMap { NSImage(contentsOf: $0) }
+        artwork.image = cover ?? NSImage(systemSymbolName: "gamecontroller", accessibilityDescription: "No artwork")
+        artwork.imageScaling = cover == nil ? .scaleNone : .scaleProportionallyUpOrDown
+        artwork.setAccessibilityLabel(cover == nil ? "No artwork" : "Cover for " + (game?.displayName ?? "game"))
+        gameTitle.stringValue = game?.displayName ?? (visible.isEmpty ? "No games" : "Select a game")
+        consoleName.stringValue = game?.system?.name ?? ""
+        history.stringValue = game?.lastPlayed.map { "Last played " + DateFormatter.localizedString(from: $0, dateStyle: .medium, timeStyle: .none) } ?? (game == nil ? "" : "Not played yet")
+        let description = game?.gameDescription?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        summary.stringValue = description.isEmpty ? (rom?.fileName ?? "") : description
+        for field in [gameTitle, consoleName, history, summary] {
+            field.toolTip = field.stringValue
+            field.isHidden = field.stringValue.isEmpty
+        }
+    }
+
     private let choose = NXDesignButton(title: "Choose Game", target: nil, action: nil)
     private let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 850, height: 560),
                                  styleMask: [.titled], backing: .buffered, defer: false)
@@ -1971,11 +2935,14 @@ private final class NetworkPlayLibraryBrowser: NSObject, NSTableViewDataSource, 
             view.autohidesScrollers = true; view.borderType = .bezelBorder; return view
         }
         let sidebar = scroll(rail), list = scroll(games)
-        let columns = NSStackView(views: [sidebar, list]); columns.orientation = .horizontal; columns.spacing = 12; columns.alignment = .top
+        let details = makeDetailsColumn()
+        let columns = NSStackView(views: [sidebar, list, details]); columns.orientation = .horizontal; columns.spacing = 12; columns.alignment = .top
         sidebar.widthAnchor.constraint(equalToConstant: 190).isActive = true
         sidebar.heightAnchor.constraint(equalTo: columns.heightAnchor).isActive = true
         list.heightAnchor.constraint(equalTo: columns.heightAnchor).isActive = true
-        list.widthAnchor.constraint(equalTo: columns.widthAnchor, constant: -202).isActive = true
+        details.heightAnchor.constraint(equalTo: columns.heightAnchor).isActive = true
+        list.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
+        columns.distribution = .fill
         let heading = NSTextField(labelWithString: "Your Library"); heading.font = .boldSystemFont(ofSize: 20)
         let note = NSTextField(wrappingLabelWithString: "Browse your imported games by system. Untested games are marked ! in Network Play. The exact file hash is checked before joining.")
         note.textColor = .secondaryLabelColor
@@ -1995,13 +2962,35 @@ private final class NetworkPlayLibraryBrowser: NSObject, NSTableViewDataSource, 
     }
     func present(on parent: NSWindow, completion: @escaping (OEDBRom?) -> Void) {
         self.completion = completion
+        prepareBrowser()
+        parent.beginSheet(sheet)
+    }
+    #if DEBUG
+    func captureBrowser(in directory: URL) throws {
+        prepareBrowser()
+        try sheet.writeReviewImage("game-browser", in: directory)
+        if visible.count > 1 {
+            let other = games.selectedRow == 0 ? 1 : 0
+            games.selectRowIndexes(IndexSet(integer: other), byExtendingSelection: false)
+            guard gameTitle.stringValue == visible[other].game?.displayName, choose.isEnabled else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+        search.stringValue = UUID().uuidString
+        reloadGames()
+        guard visible.isEmpty, !choose.isEnabled, consoleName.stringValue.isEmpty, summary.stringValue.isEmpty else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+    #endif
+    private func prepareBrowser() {
         let systemIndex = initial.flatMap { rom in systems.firstIndex { $0 == rom.game?.system } }.map { $0 + 1 } ?? 0
         rail.selectRowIndexes(IndexSet(integer: systemIndex), byExtendingSelection: false)
         reloadGames()
         if let initial, let index = visible.firstIndex(of: initial) { games.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false); games.scrollRowToVisible(index) }
         choose.primary = true
         NXDesign.apply(to: sheet)
-        parent.beginSheet(sheet)
+        updateDetails()
     }
     func numberOfRows(in tableView: NSTableView) -> Int { tableView === rail ? systems.count + 1 : visible.count }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -2009,7 +2998,8 @@ private final class NetworkPlayLibraryBrowser: NSObject, NSTableViewDataSource, 
         if tableView === rail { value = row == 0 ? "All Systems" : systems[row-1].name }
         else {
             let rom = visible[row]; let title = rom.game?.gameTitle ?? rom.game?.name ?? "Untitled game"
-            value = title + "  ·  " + (rom.game?.system?.name ?? "Unknown system") + ((rom.game?.roms.count ?? 0) > 1 ? "  ·  " + (rom.fileName ?? "ROM") : "")
+            let system = rail.selectedRow <= 0 ? "  ·  " + (rom.game?.system?.name ?? "Unknown system") : ""
+            value = title + system + ((rom.game?.roms.count ?? 0) > 1 ? "  ·  " + (rom.fileName ?? "ROM") : "")
         }
         let cell = NSTableCellView()
         let field = NSTextField(labelWithString: value)
@@ -2025,7 +3015,7 @@ private final class NetworkPlayLibraryBrowser: NSObject, NSTableViewDataSource, 
     }
     func tableViewSelectionDidChange(_ notification: Notification) {
         if notification.object as? NSTableView === rail { reloadGames() }
-        choose.isEnabled = visible.indices.contains(games.selectedRow)
+        else { updateDetails() }
     }
     func controlTextDidChange(_ obj: Notification) { reloadGames() }
     private func reloadGames() {
@@ -2037,7 +3027,7 @@ private final class NetworkPlayLibraryBrowser: NSObject, NSTableViewDataSource, 
         }.sorted { ($0.game?.gameTitle ?? $0.game?.name ?? "").localizedStandardCompare($1.game?.gameTitle ?? $1.game?.name ?? "") == .orderedAscending }
         games.reloadData(); games.deselectAll(nil)
         if let selected, let index = visible.firstIndex(of: selected) { games.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false) }
-        choose.isEnabled = visible.indices.contains(games.selectedRow)
+        updateDetails()
         count.stringValue = visible.isEmpty ? (roms.isEmpty ? "Your library is empty. Import games in OpenEmu first." : "No games match this search.") : "\(visible.count) imported game(s)"
     }
     @objc private func confirm() {
