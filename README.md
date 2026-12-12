@@ -6,28 +6,32 @@
   <a href="docs/THIRD_PARTY.md"><img alt="Built on open-source projects" src="https://img.shields.io/badge/built%20on-open%20source-64748b?style=flat-square" /></a>
 </p>
 
-OpenEmu-NX is a Mac fork of [OpenEmu-Silicon](https://github.com/OpenEmu-Silicon/OpenEmu-Silicon), built on [OpenEmu](https://github.com/OpenEmu/OpenEmu). It keeps the imported game library and native Mac interface while adding shared play.
+**OpenEmu-NX brings online multiplayer to your Mac game library.** Host a game, share an invite, and pick up the same multiplayer save together next time. Built on [OpenEmu-Silicon](https://github.com/OpenEmu-Silicon/OpenEmu-Silicon) and [OpenEmu](https://github.com/OpenEmu/OpenEmu), NX keeps the native Mac library and adds rollback netplay, a dedicated Metal renderer for online play, and tools for managing ROM hacks.
 
 **[Download OpenEmu-NX 0.1.9 for Apple Silicon Macs](https://github.com/csilvertooth/OpenEmu-NX/releases/download/v0.1.9/OpenEmu-NX-0.1.9.dmg)** (macOS 14 or later).
 
 **tvOS coming soon.**
 
-Network Play includes experimental support for **SNES games and ROM hacks**, with matching game files verified by SHA-256. Hosts can optionally share the ROM with an admitted player who confirms ownership; spectators cannot download. Local emulation retains the upstream core architecture; SNES Network Play uses a separate portable Snes9x runtime. Broader core support does not imply netplay support for those systems.
+## What changes when you play online?
+
+In a close race, you want your kart to turn when you press the button, even if the other player’s input arrives late. NX uses rollback to handle late inputs and Metal to keep the display from holding up the game.
+
+- **Responsive controls with rollback.** Your Mac can act on your input while predicting the other player’s input. If their input differs, NX restores a recent game state and replays the affected frames without displaying each intermediate step. Both Macs periodically compare game state hashes to detect when they fall out of sync.
+- **Less work per frame with Metal.** For players and spectators, a Metal shader draws frames directly from the game’s 16-bit pixel data. NX reuses three textures and avoids creating a new Mac image object for every frame. Nearest-neighbor scaling keeps pixel art sharp.
+- **Frame pacing under load.** When several frames are due, NX displays the newest one. If the GPU is still using all three textures, NX skips that screen update so emulation and audio can keep going.
+
+Local games still use OpenEmu’s core plug-ins. SNES Network Play runs in a separate Snes9x helper. For implementation details, see [Metal rendering](docs/APPLE-GRAPHICS.md), [rollback](Runtime/Netplay/rollback.h) and [Network Play architecture](docs/ARCHITECTURE.md).
 
 ## Network Play
 
-For Direct Connect, both players should use 0.1.9. Open **Network Play → Join Game → Direct Connect** and enter the host address, UDP port and player code. Choose **Join Lobby** with a matching game or **Download & Join…** if the host allows transfers. See the [release notes](docs/CHANGELOG.md).
+Online play is experimental. Start with a **SNES game or ROM hack** and use the same OpenEmu-NX version on both Macs. Check [game compatibility](docs/netplay-compatibility.md) before you play.
 
-- Host public games or private rooms with readable invite codes.
-- Match the host’s game against your imported library by SHA-256 before joining.
-- Manually refresh public games and approved relays from the central lobby.
-- Receive live room updates once joined; gameplay stays on the direct connection or TURN relay.
-- Optional room passwords and spectator viewing.
-- Rollback simulation with state-hash diagnostics.
-- Direct-first invite connections with authenticated TURN fallback through Valve GameNetworkingSockets.
-- Host multiplayer saves, then reconnect and resume together.
-- Choose a public or custom STUN service and run Network Check for connection guidance.
-- Optional player ROM transfers over the peer connection, verified before normal library import.
+- **Host or join a lobby.** List a public game or share a private invite code. Add a password or allow spectators. Players with a verified game connect automatically when the host starts.
+- **Connect by address.** In 0.1.9, open **Network Play → Join Game → Direct Connect**. Enter the host address, UDP port and player code. Choose **Join Lobby** with a matching game or **Download & Join…** if the host allows transfers. See the [Direct Connect guide](docs/HOSTING.md).
+- **Match the exact game revision.** NX checks the game’s SHA-256 hash against your library. Optional [game transfers](docs/rom-transfer.md) require host permission and confirmation that you own the game. Spectators need their own copy.
+- **Resume together.** The host can reopen a multiplayer save and invite the other player back. Each player keeps their own controller mappings.
+
+Lobby games try a direct connection first and can fall back to an authenticated TURN relay through Valve GameNetworkingSockets. Direct Connect and game file transfers require a direct path. Run [Network Check](docs/network-check.md) if you have trouble connecting.
 
 ## Make your library your own
 
@@ -35,11 +39,11 @@ Apply **IPS, BPS and UPS** patches to a separate copy of a base game. SNES is th
 
 Already have a patched ROM? Import it normally, then right-click **Use Base Game Artwork…** to choose a cover and mod name. See [ROM hacks](docs/rom-hacks.md) and [player transfers](docs/rom-transfer.md).
 
-The current network helper requires an Apple Silicon Mac on macOS 14 or newer. ROMs and BIOS files are not included.
+ROMs and BIOS files are not included.
 
 ## Get started
 
-See [Direct Connect](docs/HOSTING.md), [testing and network play](docs/TESTING.md), [build instructions](docs/BUILDING.md), and [architecture](docs/ARCHITECTURE.md). Find downloads under [OpenEmu-NX Releases](https://github.com/csilvertooth/OpenEmu-NX/releases).
+See the [release notes](docs/CHANGELOG.md), [testing and network play](docs/TESTING.md), [build instructions](docs/BUILDING.md), and [architecture](docs/ARCHITECTURE.md). Find downloads under [OpenEmu-NX Releases](https://github.com/csilvertooth/OpenEmu-NX/releases).
 
 Starting with 0.1.4, the app checks this repository's signed update feed. Downloads and feed metadata are verified with the NX public key; installation asks for confirmation by default. Builds through 0.1.3 need a one-time manual installation. Core updates use their existing upstream channels. See [update publishing](docs/UPDATES.md).
 
