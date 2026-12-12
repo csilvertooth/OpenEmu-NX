@@ -7,6 +7,17 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Signed OpenEmu-NX releases.</description>
     <language>en</language>
     <item>
+      <title>OpenEmu-NX 0.1.9</title>
+      <link>https://github.com/csilvertooth/OpenEmu-NX/releases/tag/v0.1.9</link>
+      <description>Direct Connect now shows Download &amp; Join beside Join Lobby. It uses your matching local game when available and asks before downloading a missing game. Hosts can see whether downloads are enabled. Guests get a clear explanation when using a watch code or when downloads are off.</description>
+      <pubDate>Sat, 12 Dec 2026 10:43:57 -0700</pubDate>
+      <sparkle:version>128</sparkle:version>
+      <sparkle:shortVersionString>0.1.9</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/csilvertooth/OpenEmu-NX/releases/download/v0.1.9/OpenEmu-NX-0.1.9.dmg" length="53947005" type="application/octet-stream" sparkle:edSignature="hx83MC+0m6feG1G5h66ILYJMeE54xR4BaZj+6RY4fdpNEkAKFAfXkq6lKIVCwqVp9HnneWc+j7twcruYoFYjDg=="></enclosure>
+    </item>
+    <item>
       <title>OpenEmu-NX 0.1.8</title>
       <link>https://github.com/csilvertooth/OpenEmu-NX/releases/tag/v0.1.8</link>
       <description>Lobby guests automatically connect when the host starts. Manage games on a paired Apple TV, track library transfers, and manage individual save states. Network Play remains experimental.</description>
@@ -99,6 +110,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 6lvGyNi3ApeDCILfExt68RoajztycDDCdS43/x0kTmwAHAIMBPAcfmgtdkFzFPUL5yT3Qk0CDSJhanFHEFDdDw==
-length: 8438
+edSignature: wGT4enOpZtIGjCRdhAxAR7FkjuKlg0vsCbjZRRZHm9HlONGuQPFucyb3RU66juuHAOLRXoPJDE+1O0Zy9ZAwAg==
+length: 9499
 -->
