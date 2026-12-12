@@ -8,13 +8,15 @@
 
 OpenEmu-NX is a Mac fork of [OpenEmu-Silicon](https://github.com/OpenEmu-Silicon/OpenEmu-Silicon), built on [OpenEmu](https://github.com/OpenEmu/OpenEmu). It keeps the imported game library and native Mac interface while adding shared play.
 
-**[Download OpenEmu-NX 0.1.8 for Apple Silicon Macs](https://github.com/csilvertooth/OpenEmu-NX/releases/download/v0.1.8/OpenEmu-NX-0.1.8.dmg)** (macOS 14 or later).
+**[Download OpenEmu-NX 0.1.9 for Apple Silicon Macs](https://github.com/csilvertooth/OpenEmu-NX/releases/download/v0.1.9/OpenEmu-NX-0.1.9.dmg)** (macOS 14 or later).
 
 **tvOS coming soon.**
 
 Network Play includes experimental support for **SNES games and ROM hacks**, with matching game files verified by SHA-256. Hosts can optionally share the ROM with an admitted player who confirms ownership; spectators cannot download. Local emulation retains the upstream core architecture; SNES Network Play uses a separate portable Snes9x runtime. Broader core support does not imply netplay support for those systems.
 
 ## Network Play
+
+For Direct Connect, both players should use 0.1.9. Open **Network Play → Join Game → Direct Connect** and enter the host address, UDP port and player code. Choose **Join Lobby** with a matching game or **Download & Join…** if the host allows transfers. See the [release notes](docs/CHANGELOG.md).
 
 - Host public games or private rooms with readable invite codes.
 - Match the host’s game against your imported library by SHA-256 before joining.

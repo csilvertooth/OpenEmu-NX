@@ -289,6 +289,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
     private let keepUncompressed = NXDesignCheckbox(checkboxWithTitle: "Keep uncompressed copies for netplay", target: nil, action: nil)
     private var verifiedSHA: String?
     private var downloadButton: NSButton!
+    private var directDownloadButton: NSButton!
     private var exportButton: NSButton!
     private var directoryRefreshing = false
     private var operationError: String?
@@ -559,6 +560,12 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
                     joiningMode.selectedSegment = mode
                     refreshControls()
                     panel.contentView?.layoutSubtreeIfNeeded()
+                    guard directDownloadButton.isHidden == (mode == 0),
+                          mode == 0 || (!directDownloadButton.isHiddenOrHasHiddenAncestor &&
+                                        directDownloadButton.bounds.height > 0 &&
+                                        directDownloadButton.isEnabled == launchButton.isEnabled) else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
                     if step == 0 {
                         try panel.writeReviewImage("join-public", in: directory)
                     }
@@ -882,7 +889,9 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         downloadButton = button("Download Game…", #selector(downloadGame))
 
         spectateButton = button("Spectate", #selector(spectateListed))
-        let actions = NSStackView(views: [leaveButton, spectateButton, downloadButton, cancelTransferButton, NSView(), launchButton])
+        directDownloadButton = button("Download & Join…", #selector(downloadAndJoinDirect))
+        directDownloadButton.toolTip = "Use the player code to download a missing game if the host allows it. A matching local game is used automatically."
+        let actions = NSStackView(views: [leaveButton, spectateButton, downloadButton, cancelTransferButton, NSView(), directDownloadButton, launchButton])
         actionBar = actions
         actions.spacing = 10
         designNavigation = ["Host Game", "Join Game", "Relays", "Profile", "Settings"].enumerated().map { index, title in
@@ -1234,6 +1243,8 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             launchButton.title = "Start Game"
             launchButton.isEnabled = directReady && !busy && !directStartSent && isHost
         }
+        directDownloadButton.isHidden = !inlineProfile || transferPending
+        directDownloadButton.isEnabled = inlineProfile && !transferPending && launchButton.isEnabled
         launchButton.keyEquivalent = launchButton.isEnabled && !launchButton.isHidden ? "\r" : ""
         launchButton.toolTip = waitingForPlayer && !directReady ? "Waiting for all selected players to join before starting." : nil
         if inlineProfile && needsProfile { launchButton.toolTip = "Enter a player name to join." }
@@ -1761,7 +1772,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         if index != nil { status.stringValue = "Preparing compressed ROM for netplay…" }
         return try await NetworkROMPreparation.shared.prepare(source: source, index: index, retainedRoot: retained)
     }
-    private func matchLibraryGame(expectedSHA: String, profile: String, allowTransfer: Bool = false) async throws -> Bool {
+    private func matchLibraryGame(expectedSHA: String, profile: String, allowTransfer: Bool = false, downloadIfMissing: Bool = false) async throws -> Bool {
         guard let context = OELibraryDatabase.default?.mainThreadContext else { throw fail("Open your game library first.") }
         let request = NSFetchRequest<OEDBRom>(entityName: OEDBRom.entityName)
         let games = try context.fetch(request).filter {
@@ -1778,17 +1789,23 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         }
         var chosen: OEDBRom?
         if let match { chosen = games[match] }
-        else {
+        else if downloadIfMissing && allowTransfer {
+            // The direct join button already chose the source. Consent is still required.
+            return false
+        } else {
             let alert = NSAlert(); alert.messageText = "Game Required"
-            alert.informativeText = "No readable library game matches the host’s SHA-256:\n\(expectedSHA)\n\nChoose a library game to verify it, or cancel and import the matching game first. Different revisions will not connect."
-            alert.addButton(withTitle: "Choose Library Game…"); alert.addButton(withTitle: "Cancel")
+            alert.informativeText = allowTransfer
+                ? "No matching game was found. Download the host’s copy or choose a library game to verify."
+                : "No matching game was found. Downloads require a player code and permission from the host. Choose a library game or import the matching copy first."
             if allowTransfer { alert.addButton(withTitle: "Download Game…") }
+            alert.addButton(withTitle: "Choose Library Game…")
+            alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
             let answer = alert.runModal()
-            if allowTransfer && answer == .alertThirdButtonReturn {
+            if allowTransfer && answer == .alertFirstButtonReturn {
                 selectedROM = nil; verifiedSHA = nil; refreshGameHeader()
                 return false
             }
-            guard answer == .alertFirstButtonReturn else { throw fail("Join cancelled. Import the matching game and try again. Expected SHA-256: \(expectedSHA)") }
+            guard answer == (allowTransfer ? .alertSecondButtonReturn : .alertFirstButtonReturn) else { throw fail("Join cancelled. Import the matching game and try again. Expected SHA-256: \(expectedSHA)") }
             let allGames = try context.fetch(request).filter { !$0.isDeleted && $0.game != nil }
             let browser = NetworkPlayLibraryBrowser(roms: allGames, selected: selectedROM)
             libraryBrowser = browser
@@ -2239,6 +2256,9 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         if let direct=standaloneConfiguration {
             let addresses=room["role"] as? String == "host" ? standaloneAddressInfo.stringValue : "Host address: \(direct["direct_address"] ?? "")"
             roomStatus.stringValue="Direct Connect · \(room["role"] as? String ?? "")\nGame: \(room["title"] as? String ?? "")\n\(addresses)\nUDP port: \(direct["direct_port"] ?? "") · Game code: \(Self.displayDirectCode(direct["connection_key"] as? String ?? ""))"
+            if room["role"] as? String == "host" {
+                roomStatus.stringValue += directShareROM.state == .on ? " · Downloads on" : " · Downloads off"
+            }
             if let watch = direct["watch_code"] as? String {
                 roomStatus.stringValue += "\nWatch code: \(Self.displayDirectCode(watch))"
             } else if room["role"] as? String == "spectator" {
@@ -2598,7 +2618,11 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
     }
     nonisolated static func displayDirectCode(_ input:String)->String {NXDeviceLink.directCode(input)}
     nonisolated static func newDirectCode()->String {displayDirectCode(String(format:"%06u",arc4random_uniform(1_000_000)))}
-    private func configureStandalone(host:Bool){
+    @objc private func downloadAndJoinDirect() {
+        guard navigation.selectedSegment == 1, joiningMode.selectedSegment == 1 else { return }
+        configureStandalone(host: false, downloadIfMissing: true)
+    }
+    private func configureStandalone(host:Bool, downloadIfMissing: Bool = false){
         guard !busy,room == nil,gameProcess == nil,(!host || selectedROM != nil) else{status.stringValue="Choose a library game and leave the current room first.";return}
         let secret = (host ? Self.newDirectCode() : directCode.stringValue)
             .replacingOccurrences(of: "-", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2627,7 +2651,13 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
                       let profile = compatibility["profile"] as? String else { throw self.fail("The host returned invalid game information.") }
                 if manifest["spectator"] as? Bool == true { role = "spectator" }
                 let allowTransfer = role == "guest" && manifest["allow_downloads"] as? Bool == true
-                let haveGame = try await self.matchLibraryGame(expectedSHA: sha, profile: profile, allowTransfer: allowTransfer)
+                if downloadIfMissing && !allowTransfer {
+                    throw self.fail(role == "spectator"
+                        ? "Watch codes cannot download games. Ask the host for a player code, or use Join Lobby with a matching local copy."
+                        : "The host has downloads turned off. Ask them to enable Allow game downloads in Direct Connect hosting settings and reopen the lobby.")
+                }
+                let haveGame = try await self.matchLibraryGame(expectedSHA: sha, profile: profile,
+                                                               allowTransfer: allowTransfer, downloadIfMissing: downloadIfMissing)
                 if !haveGame {
                     let game = String((manifest["game"] as? String ?? "Network Game").prefix(200))
                     let consent = NSAlert()

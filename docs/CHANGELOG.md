@@ -1,3 +1,7 @@
+# 0.1.9 (128)
+
+[Direct Connect](HOSTING.md) adds **Download & Join…** on Mac. A matching local copy is used automatically. Missing games require host permission and player confirmation before transfer.
+
 # 0.1.8 (126)
 
 Guests connect automatically when the host starts a lobby game. Manage individual save states from the Mac library.

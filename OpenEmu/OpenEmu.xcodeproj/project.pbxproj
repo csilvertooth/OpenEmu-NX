@@ -8612,8 +8612,8 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				NX_APP_VERSION = 0.1.8-beta.3-tv-netplay-test.47;
-				NX_APP_BUILD = 125;
+				NX_APP_VERSION = 0.1.9-tv-netplay-test.1;
+				NX_APP_BUILD = 127;
 				MARKETING_VERSION = "$(NX_APP_VERSION)";
 				PRODUCT_BUNDLE_IDENTIFIER = net.azimuthsystems.OpenEmuNX.debug;
 				PRODUCT_NAME = OpenEmu;
@@ -8659,8 +8659,8 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				NX_APP_VERSION = 0.1.8;
-				NX_APP_BUILD = 126;
+				NX_APP_VERSION = 0.1.9;
+				NX_APP_BUILD = 128;
 				MARKETING_VERSION = "$(NX_APP_VERSION)";
 				PRODUCT_BUNDLE_IDENTIFIER = net.azimuthsystems.OpenEmuNX;
 				PRODUCT_NAME = OpenEmu;

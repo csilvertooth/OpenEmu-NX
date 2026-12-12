@@ -12,7 +12,7 @@ Direct Connect connects two players by address. The game does not need the OpenE
 
 ## On the joining device
 
-On the joining Mac, open **Network Play → Join Game → Direct Connect** and enter the host address, UDP port and six-digit player code. Choose **Join Lobby** to use your own matching game.
+On the joining Mac, open **Network Play → Join Game → Direct Connect** and enter the host address, UDP port and six-digit player code. Choose **Join Lobby** to use your own matching game. If you need the game and the host enabled **Allow game downloads**, choose **Download & Join…**. Confirm you own the game and have permission to receive it. The app uses a matching local copy when available and verifies a received copy before importing it. Spectators need their own copy.
 
 ## If Internet joining fails
 
