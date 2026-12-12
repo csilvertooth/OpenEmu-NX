@@ -2,10 +2,21 @@
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
-    <title>OpenEmu-NX beta updates</title>
+    <title>OpenEmu-NX updates</title>
     <link>https://github.com/csilvertooth/OpenEmu-NX/releases</link>
-    <description>Signed OpenEmu-NX beta releases.</description>
+    <description>Signed OpenEmu-NX releases.</description>
     <language>en</language>
+    <item>
+      <title>OpenEmu-NX 0.1.8</title>
+      <link>https://github.com/csilvertooth/OpenEmu-NX/releases/tag/v0.1.8</link>
+      <description>Lobby guests automatically connect when the host starts. Manage games on a paired Apple TV, track library transfers, and manage individual save states. Network Play remains experimental.</description>
+      <pubDate>Sat, 12 Dec 2026 16:40:04 +0000</pubDate>
+      <sparkle:version>126</sparkle:version>
+      <sparkle:shortVersionString>0.1.8</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/csilvertooth/OpenEmu-NX/releases/download/v0.1.8/OpenEmu-NX-0.1.8.dmg" length="53945930" type="application/octet-stream" sparkle:edSignature="noHlwOqusyVC2Zj5U4BUbRi8oxbDwAdrHBh5r/eFbScuxAe23wN8OkFB5nDqv+NIXWYiGJsKmI7DzR8NTstxCA=="></enclosure>
+    </item>
     <item>
       <title>OpenEmu-NX 0.1.8-beta.3</title>
       <link>https://github.com/csilvertooth/OpenEmu-NX/releases/tag/v0.1.8-beta.3</link>
@@ -88,6 +99,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: oeUJlcvIYD7xrQceE4aRRVF5aK3m4pp/S68JDe5WtmFW1/kg/l8txbySR1npuXP1YKE0fzziFGZxvkAs5k5cCw==
-length: 7483
+edSignature: 6lvGyNi3ApeDCILfExt68RoajztycDDCdS43/x0kTmwAHAIMBPAcfmgtdkFzFPUL5yT3Qk0CDSJhanFHEFDdDw==
+length: 8438
 -->
