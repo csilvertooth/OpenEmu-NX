@@ -7,6 +7,17 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Signed OpenEmu-NX releases.</description>
     <language>en</language>
     <item>
+      <title>OpenEmu-NX 0.9.1</title>
+      <link>https://github.com/csilvertooth/OpenEmu-NX/releases/tag/v0.9.1</link>
+      <description>Choose cores by console and see which ones Network Play uses. Import games for a disabled console to enable it or choose a compatible core. SNES9x and Flycast update with the app. Review older data in Settings → Library. Back up games and saves before upgrading. tvOS coming soon.</description>
+      <pubDate>Sun, 13 Dec 2026 17:14:03 -0700</pubDate>
+      <sparkle:version>147</sparkle:version>
+      <sparkle:shortVersionString>0.9.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/csilvertooth/OpenEmu-NX/releases/download/v0.9.1/OpenEmu-NX-0.9.1.dmg" length="59412165" type="application/octet-stream" sparkle:edSignature="bzJoextRGxZjBiUDYY9g716iZ/ChXsO3aECm8gT1zqeWB8H29DnKl4xbxAGDNeFQr/iyHtgv/WGN/xLWZ4y3CQ=="></enclosure>
+    </item>
+    <item>
       <title>OpenEmu-NX 0.9</title>
       <link>https://github.com/csilvertooth/OpenEmu-NX/releases/tag/v0.9</link>
       <description>Map gameplay controls with Set All, track ROM imports in the sidebar, and avoid duplicate BIN tracks when importing CUE sheets. Direct Connect transfers are faster. You can review and save a crash summary locally. tvOS coming soon.</description>
@@ -121,6 +132,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: /SFkBIdNghG0W6dWUoHbF7+yw56I66wGeO6VUcmjl6IKZtcuOHLKoj1LeypjznikT4ADl0Gd6Dq03w3QeTuiBQ==
-length: 10499
+edSignature: CTwShDiOElQJDnMHK0YucnckAjfzc2/aCRRX4IwyTyPjL1/9vr2qD3XjzQWI9bYys9Gibmqx245Hg85jbzm4CQ==
+length: 11560
 -->
