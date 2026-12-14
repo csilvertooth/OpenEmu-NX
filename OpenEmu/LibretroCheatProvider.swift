@@ -414,7 +414,7 @@ final class LibretroCheatProvider: CheatDatabaseProvider, @unchecked Sendable {
             let url = URL(string: "https://api.github.com/repos/libretro/libretro-database/git/trees/\(sha)")!
             var request = URLRequest(url: url)
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.nxSession.data(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw URLError(.badServerResponse) }
             return try JSONDecoder().decode(GitHubTree.self, from: data)
         }
@@ -570,7 +570,7 @@ final class LibretroCheatProvider: CheatDatabaseProvider, @unchecked Sendable {
             // log.info("Downloading CHT: \(chtFileName)")
         }
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.nxSession.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse else { return nil }
 
         switch httpResponse.statusCode {
@@ -1241,7 +1241,7 @@ final class LibretroCheatProvider: CheatDatabaseProvider, @unchecked Sendable {
             let encoded = datSystem.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? datSystem
             let datBaseURL = Self.redumpSystems.contains(systemIdentifier) ? Self.datBaseURLRedump : Self.datBaseURLNoIntro
             guard let url = URL(string: "\(datBaseURL)\(encoded).dat") else { continue }
-            let (data, _) = try await URLSession.shared.data(from: url)
+            let (data, _) = try await URLSession.nxSession.data(from: url)
             let parsed = parseDATFile(data)
             // log.info("DAT loaded for \(datSystem): \(parsed.count) entries indexed")
             for entry in parsed {

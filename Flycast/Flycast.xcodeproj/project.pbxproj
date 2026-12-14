@@ -24,6 +24,25 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		1F1F76312BB739B015DDF6A3 /* OpenEmu/NXFlycastVulkan.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 71A16415CC824931B309AA10 /* OpenEmu/NXFlycastVulkan.cpp */; };
+		BDAA47578B918470C1581317 /* flycast/core/deps/imgui/backends/imgui_impl_vulkan.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 569BEFB81980E32367C151F8 /* flycast/core/deps/imgui/backends/imgui_impl_vulkan.cpp */; };
+		5C21B524150E1604CB4BA81F /* flycast/core/rend/vulkan/vulkan_renderer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 55B1622C4880640A4FDCEE7C /* flycast/core/rend/vulkan/vulkan_renderer.cpp */; };
+		8C371FBE3738F9F5DAC26D66 /* flycast/core/rend/vulkan/vulkan_context.cpp in Sources */ = {isa = PBXBuildFile; fileRef = AB8D95569112FE4F5DFBD7BB /* flycast/core/rend/vulkan/vulkan_context.cpp */; };
+		680C212B9467AF71F1BBAE8F /* flycast/core/rend/vulkan/vmallocator.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 2C33A9B7F4517EEB24AA0B6F /* flycast/core/rend/vulkan/vmallocator.cpp */; };
+		EA8446FA1CBEE183D1BC15F5 /* flycast/core/rend/vulkan/texture.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 91823209468797A9DC0CF998 /* flycast/core/rend/vulkan/texture.cpp */; };
+		6A3FEE864D3066A84894E5B5 /* flycast/core/rend/vulkan/shaders.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B1E8700BFB36F792FA703C8F /* flycast/core/rend/vulkan/shaders.cpp */; };
+		BFC3C5E073A614987ACB020F /* flycast/core/rend/vulkan/quad.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 81455464685EA009AFC602EE /* flycast/core/rend/vulkan/quad.cpp */; };
+		37DB215A8E43E1468824E029 /* flycast/core/rend/vulkan/pipeline.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 64B0146421A3736467D126C7 /* flycast/core/rend/vulkan/pipeline.cpp */; };
+		663681648F5B93BD336E8D53 /* flycast/core/rend/vulkan/overlay.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 615D58B1E6026BDEA51A14A8 /* flycast/core/rend/vulkan/overlay.cpp */; };
+		4C8B1DEE4FB986331A44D854 /* flycast/core/rend/vulkan/oit/oit_shaders.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4DCFDFB16B22E47B6D4B8A4C /* flycast/core/rend/vulkan/oit/oit_shaders.cpp */; };
+		9FECDAF027F4E7B9567AA0EC /* flycast/core/rend/vulkan/oit/oit_renderpass.cpp in Sources */ = {isa = PBXBuildFile; fileRef = B0F954D0E358704C25886F46 /* flycast/core/rend/vulkan/oit/oit_renderpass.cpp */; };
+		7D9DA0931A966CD0E3DF28F2 /* flycast/core/rend/vulkan/oit/oit_renderer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 58CBD0A09B529F11DA82E3EF /* flycast/core/rend/vulkan/oit/oit_renderer.cpp */; };
+		629A5F7EC80570D4ABCB5EB4 /* flycast/core/rend/vulkan/oit/oit_pipeline.cpp in Sources */ = {isa = PBXBuildFile; fileRef = E3AC6BC3674F759762BD1DE9 /* flycast/core/rend/vulkan/oit/oit_pipeline.cpp */; };
+		4268C79882E49693C6C8670E /* flycast/core/rend/vulkan/oit/oit_drawer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 003955571982D2BE16E39D9C /* flycast/core/rend/vulkan/oit/oit_drawer.cpp */; };
+		7BFCB7A6864B6D56A4991FED /* flycast/core/rend/vulkan/drawer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 73D41AE914A71A37F9F524E9 /* flycast/core/rend/vulkan/drawer.cpp */; };
+		E11E7D7E66521C8AEF79AC5D /* flycast/core/rend/vulkan/compiler.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 2345885D4D66361D84EB3343 /* flycast/core/rend/vulkan/compiler.cpp */; };
+		162AD96EBDE47D979D70A547 /* flycast/core/rend/vulkan/commandpool.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 0F53715589753998F23B43B4 /* flycast/core/rend/vulkan/commandpool.cpp */; };
+		5AEABD4CA432A5B934488475 /* flycast/core/rend/vulkan/buffer.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 12B5CCA52E3104B3541BC690 /* flycast/core/rend/vulkan/buffer.cpp */; };
 		OE0FLYC0BUILDFILE000000001 /* rcheevos_build.c in Sources */ = {isa = PBXBuildFile; fileRef = OE0FLYC0FILEREF000000001 /* rcheevos_build.c */; settings = {COMPILER_FLAGS = "-DRC_NO_THREADS=1 -DRC_CLIENT_SUPPORTS_HASH=1 -Dmd5_init=rc_md5_init -Dmd5_append=rc_md5_append -Dmd5_finish=rc_md5_finish -Dmd5_process=rc_md5_process"; }; };
 		OE0FLYC0BUILDFILE000000002 /* OERetroAchievementsTransport.m in Sources */ = {isa = PBXBuildFile; fileRef = OE0FLYC0FILEREF000000002 /* OERetroAchievementsTransport.m */; };
 		OE0FLYC0BUILDFILE000000003 /* OERetroAchievementsBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = OE0FLYC0FILEREF000000003 /* OERetroAchievementsBridge.m */; };
@@ -518,6 +537,25 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		71A16415CC824931B309AA10 /* OpenEmu/NXFlycastVulkan.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = OpenEmu/NXFlycastVulkan.cpp; sourceTree = SOURCE_ROOT; };
+		569BEFB81980E32367C151F8 /* flycast/core/deps/imgui/backends/imgui_impl_vulkan.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/deps/imgui/backends/imgui_impl_vulkan.cpp; sourceTree = SOURCE_ROOT; };
+		55B1622C4880640A4FDCEE7C /* flycast/core/rend/vulkan/vulkan_renderer.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/vulkan_renderer.cpp; sourceTree = SOURCE_ROOT; };
+		AB8D95569112FE4F5DFBD7BB /* flycast/core/rend/vulkan/vulkan_context.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/vulkan_context.cpp; sourceTree = SOURCE_ROOT; };
+		2C33A9B7F4517EEB24AA0B6F /* flycast/core/rend/vulkan/vmallocator.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/vmallocator.cpp; sourceTree = SOURCE_ROOT; };
+		91823209468797A9DC0CF998 /* flycast/core/rend/vulkan/texture.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/texture.cpp; sourceTree = SOURCE_ROOT; };
+		B1E8700BFB36F792FA703C8F /* flycast/core/rend/vulkan/shaders.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/shaders.cpp; sourceTree = SOURCE_ROOT; };
+		81455464685EA009AFC602EE /* flycast/core/rend/vulkan/quad.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/quad.cpp; sourceTree = SOURCE_ROOT; };
+		64B0146421A3736467D126C7 /* flycast/core/rend/vulkan/pipeline.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/pipeline.cpp; sourceTree = SOURCE_ROOT; };
+		615D58B1E6026BDEA51A14A8 /* flycast/core/rend/vulkan/overlay.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/overlay.cpp; sourceTree = SOURCE_ROOT; };
+		4DCFDFB16B22E47B6D4B8A4C /* flycast/core/rend/vulkan/oit/oit_shaders.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/oit/oit_shaders.cpp; sourceTree = SOURCE_ROOT; };
+		B0F954D0E358704C25886F46 /* flycast/core/rend/vulkan/oit/oit_renderpass.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/oit/oit_renderpass.cpp; sourceTree = SOURCE_ROOT; };
+		58CBD0A09B529F11DA82E3EF /* flycast/core/rend/vulkan/oit/oit_renderer.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/oit/oit_renderer.cpp; sourceTree = SOURCE_ROOT; };
+		E3AC6BC3674F759762BD1DE9 /* flycast/core/rend/vulkan/oit/oit_pipeline.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/oit/oit_pipeline.cpp; sourceTree = SOURCE_ROOT; };
+		003955571982D2BE16E39D9C /* flycast/core/rend/vulkan/oit/oit_drawer.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/oit/oit_drawer.cpp; sourceTree = SOURCE_ROOT; };
+		73D41AE914A71A37F9F524E9 /* flycast/core/rend/vulkan/drawer.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/drawer.cpp; sourceTree = SOURCE_ROOT; };
+		2345885D4D66361D84EB3343 /* flycast/core/rend/vulkan/compiler.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/compiler.cpp; sourceTree = SOURCE_ROOT; };
+		0F53715589753998F23B43B4 /* flycast/core/rend/vulkan/commandpool.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/commandpool.cpp; sourceTree = SOURCE_ROOT; };
+		12B5CCA52E3104B3541BC690 /* flycast/core/rend/vulkan/buffer.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = flycast/core/rend/vulkan/buffer.cpp; sourceTree = SOURCE_ROOT; };
 		OE0FLYC0FILEREF000000001 /* rcheevos_build.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; name = rcheevos_build.c; path = ../Vendor/rcheevos/rcheevos_build.c; sourceTree = SOURCE_ROOT; };
 		OE0FLYC0FILEREF000000002 /* OERetroAchievementsTransport.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = OERetroAchievementsTransport.m; path = ../OpenEmuKit/Source/OERetroAchievementsTransport.m; sourceTree = SOURCE_ROOT; };
 		OE0FLYC0FILEREF000000003 /* OERetroAchievementsBridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = OERetroAchievementsBridge.m; path = ../OpenEmuKit/Source/OERetroAchievementsBridge.m; sourceTree = SOURCE_ROOT; };
@@ -1294,6 +1332,25 @@
 				006CF0455EC4516C296D095F /* flycast/core/reios/reios_elf.cpp */,
 				49A0EB1FEAD82331FCF596F7 /* flycast/core/hw/pvr/Renderer_if.cpp */,
 				3B755F7E5B2E3E931D668854 /* flycast/core/oslib/resources_stub.cpp */,
+				71A16415CC824931B309AA10 /* OpenEmu/NXFlycastVulkan.cpp */,
+				569BEFB81980E32367C151F8 /* flycast/core/deps/imgui/backends/imgui_impl_vulkan.cpp */,
+				55B1622C4880640A4FDCEE7C /* flycast/core/rend/vulkan/vulkan_renderer.cpp */,
+				AB8D95569112FE4F5DFBD7BB /* flycast/core/rend/vulkan/vulkan_context.cpp */,
+				2C33A9B7F4517EEB24AA0B6F /* flycast/core/rend/vulkan/vmallocator.cpp */,
+				91823209468797A9DC0CF998 /* flycast/core/rend/vulkan/texture.cpp */,
+				B1E8700BFB36F792FA703C8F /* flycast/core/rend/vulkan/shaders.cpp */,
+				81455464685EA009AFC602EE /* flycast/core/rend/vulkan/quad.cpp */,
+				64B0146421A3736467D126C7 /* flycast/core/rend/vulkan/pipeline.cpp */,
+				615D58B1E6026BDEA51A14A8 /* flycast/core/rend/vulkan/overlay.cpp */,
+				4DCFDFB16B22E47B6D4B8A4C /* flycast/core/rend/vulkan/oit/oit_shaders.cpp */,
+				B0F954D0E358704C25886F46 /* flycast/core/rend/vulkan/oit/oit_renderpass.cpp */,
+				58CBD0A09B529F11DA82E3EF /* flycast/core/rend/vulkan/oit/oit_renderer.cpp */,
+				E3AC6BC3674F759762BD1DE9 /* flycast/core/rend/vulkan/oit/oit_pipeline.cpp */,
+				003955571982D2BE16E39D9C /* flycast/core/rend/vulkan/oit/oit_drawer.cpp */,
+				73D41AE914A71A37F9F524E9 /* flycast/core/rend/vulkan/drawer.cpp */,
+				2345885D4D66361D84EB3343 /* flycast/core/rend/vulkan/compiler.cpp */,
+				0F53715589753998F23B43B4 /* flycast/core/rend/vulkan/commandpool.cpp */,
+				12B5CCA52E3104B3541BC690 /* flycast/core/rend/vulkan/buffer.cpp */,
 				EF20F2281D962A7B9BF23ABA /* flycast/core/hw/sh4/modules/rtc.cpp */,
 				D080931216E9282C5727E840 /* flycast/core/hw/bba/rtl8139c.cpp */,
 				FF512D10D2ABFE0FC433BD61 /* flycast/core/archive/rzip.cpp */,
@@ -1484,6 +1541,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 210C36C6289F9B5EE230C602 /* Build configuration list for PBXNativeTarget "Flycast" */;
 			buildPhases = (
+				FDC34000E0FF84661BAEF901 /* Flycast Vulkan dependencies */,
 				7B1AB24959979FF757979CE2 /* Sources */,
 				6DB04654966809A36F783873 /* Frameworks */,
 			);
@@ -1528,6 +1586,16 @@
 /* End PBXProject section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		FDC34000E0FF84661BAEF901 /* Flycast Vulkan dependencies */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			name = "Flycast Vulkan dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "/bin/bash \"$SRCROOT/build-glslang.sh\"";
+		};
 		634BA3342F6F948C006BB7BE /* ShellScript */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -1778,6 +1846,25 @@
 				C83D32A66D037BAF0E48BD5C /* flycast/core/reios/reios_elf.cpp in Sources */,
 				DB2C73D08A5FAD879D57BC34 /* flycast/core/hw/pvr/Renderer_if.cpp in Sources */,
 				F3D2CC94D420A4F2B25FF51F /* flycast/core/oslib/resources_stub.cpp in Sources */,
+				1F1F76312BB739B015DDF6A3 /* OpenEmu/NXFlycastVulkan.cpp in Sources */,
+				BDAA47578B918470C1581317 /* flycast/core/deps/imgui/backends/imgui_impl_vulkan.cpp in Sources */,
+				5C21B524150E1604CB4BA81F /* flycast/core/rend/vulkan/vulkan_renderer.cpp in Sources */,
+				8C371FBE3738F9F5DAC26D66 /* flycast/core/rend/vulkan/vulkan_context.cpp in Sources */,
+				680C212B9467AF71F1BBAE8F /* flycast/core/rend/vulkan/vmallocator.cpp in Sources */,
+				EA8446FA1CBEE183D1BC15F5 /* flycast/core/rend/vulkan/texture.cpp in Sources */,
+				6A3FEE864D3066A84894E5B5 /* flycast/core/rend/vulkan/shaders.cpp in Sources */,
+				BFC3C5E073A614987ACB020F /* flycast/core/rend/vulkan/quad.cpp in Sources */,
+				37DB215A8E43E1468824E029 /* flycast/core/rend/vulkan/pipeline.cpp in Sources */,
+				663681648F5B93BD336E8D53 /* flycast/core/rend/vulkan/overlay.cpp in Sources */,
+				4C8B1DEE4FB986331A44D854 /* flycast/core/rend/vulkan/oit/oit_shaders.cpp in Sources */,
+				9FECDAF027F4E7B9567AA0EC /* flycast/core/rend/vulkan/oit/oit_renderpass.cpp in Sources */,
+				7D9DA0931A966CD0E3DF28F2 /* flycast/core/rend/vulkan/oit/oit_renderer.cpp in Sources */,
+				629A5F7EC80570D4ABCB5EB4 /* flycast/core/rend/vulkan/oit/oit_pipeline.cpp in Sources */,
+				4268C79882E49693C6C8670E /* flycast/core/rend/vulkan/oit/oit_drawer.cpp in Sources */,
+				7BFCB7A6864B6D56A4991FED /* flycast/core/rend/vulkan/drawer.cpp in Sources */,
+				E11E7D7E66521C8AEF79AC5D /* flycast/core/rend/vulkan/compiler.cpp in Sources */,
+				162AD96EBDE47D979D70A547 /* flycast/core/rend/vulkan/commandpool.cpp in Sources */,
+				5AEABD4CA432A5B934488475 /* flycast/core/rend/vulkan/buffer.cpp in Sources */,
 				DEA33451D1E2D69B90E9F626 /* flycast/core/hw/sh4/modules/rtc.cpp in Sources */,
 				1829EA83CE541012FC80C2E2 /* flycast/core/hw/bba/rtl8139c.cpp in Sources */,
 				7F44177438ADC4707C2C9664 /* flycast/core/archive/rzip.cpp in Sources */,
@@ -2089,7 +2176,13 @@
 					"HAVE_CONFIG_H=0",
 					"ASIO_STANDALONE=1",
 					"_WEBSOCKETPP_CPP11_STL_=1",
-					"VIDEO_ROUTING=1",
+					"NX_MOLTENVK",
+					"USE_VULKAN",
+					"HAVE_VULKAN",
+					"VK_ENABLE_BETA_EXTENSIONS",
+					"VK_NO_PROTOTYPES",
+					"VK_USE_PLATFORM_METAL_EXT",
+					"IMGUI_IMPL_VULKAN_NO_PROTOTYPES",
 					"RC_DISABLE_LUA=1",
 					"NDEBUG=1",
 					"FEAT_NO_MINIUPNPC=1",
@@ -2097,7 +2190,17 @@
 					"ZSTD_STATIC_LINKING_ONLY=1",
 				);
 				GCC_WARN_INHIBIT_ALL_WARNINGS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				FLYCAST_VK = "$(SRCROOT)/../build/flycast/vk";
+				LIBRARY_SEARCH_PATHS = (
+					"$(FLYCAST_VK)/macosx/lib",
+					"$(FLYCAST_VK)/MoltenVK/MoltenVK/static/MoltenVK.xcframework/macos-arm64_x86_64",
+				);
+				OTHER_LDFLAGS = "-lMoltenVK -lglslang -lglslang-default-resource-limits -framework Metal -framework QuartzCore -framework IOSurface -framework CoreVideo";
 				HEADER_SEARCH_PATHS = (
+					"$(FLYCAST_VK)/macosx/include",
+					"$(SRCROOT)/flycast/core/deps/Vulkan-Headers/include",
+					"$(SRCROOT)/flycast/core/deps/VulkanMemoryAllocator/include",
 					"$(inherited)",
 					"$(SRCROOT)/flycast/core",
 					"$(SRCROOT)/flycast/core/deps",
@@ -2301,7 +2404,13 @@
 					"HAVE_CONFIG_H=0",
 					"ASIO_STANDALONE=1",
 					"_WEBSOCKETPP_CPP11_STL_=1",
-					"VIDEO_ROUTING=1",
+					"NX_MOLTENVK",
+					"USE_VULKAN",
+					"HAVE_VULKAN",
+					"VK_ENABLE_BETA_EXTENSIONS",
+					"VK_NO_PROTOTYPES",
+					"VK_USE_PLATFORM_METAL_EXT",
+					"IMGUI_IMPL_VULKAN_NO_PROTOTYPES",
 					"RC_DISABLE_LUA=1",
 					"NDEBUG=1",
 					"FEAT_NO_MINIUPNPC=1",
@@ -2309,7 +2418,17 @@
 					"ZSTD_STATIC_LINKING_ONLY=1",
 				);
 				GCC_WARN_INHIBIT_ALL_WARNINGS = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				FLYCAST_VK = "$(SRCROOT)/../build/flycast/vk";
+				LIBRARY_SEARCH_PATHS = (
+					"$(FLYCAST_VK)/macosx/lib",
+					"$(FLYCAST_VK)/MoltenVK/MoltenVK/static/MoltenVK.xcframework/macos-arm64_x86_64",
+				);
+				OTHER_LDFLAGS = "-lMoltenVK -lglslang -lglslang-default-resource-limits -framework Metal -framework QuartzCore -framework IOSurface -framework CoreVideo";
 				HEADER_SEARCH_PATHS = (
+					"$(FLYCAST_VK)/macosx/include",
+					"$(SRCROOT)/flycast/core/deps/Vulkan-Headers/include",
+					"$(SRCROOT)/flycast/core/deps/VulkanMemoryAllocator/include",
 					"$(inherited)",
 					"$(SRCROOT)/flycast/core",
 					"$(SRCROOT)/flycast/core/deps",

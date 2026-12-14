@@ -138,7 +138,7 @@ class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
         } catch {
             let alert = NSAlert(error: error)
             alert.messageText = "OpenEmu-NX could not prepare your data folder"
-            alert.informativeText = error.localizedDescription + "\nYour original OpenEmu data has not been removed. Quit the other app if it is running, then try again."
+            alert.informativeText = error.localizedDescription
             alert.runModal()
             exit(EXIT_FAILURE)
         }
@@ -152,16 +152,6 @@ class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
             UserDefaults.standard.removeObject(forKey: OEGameCoreManagerModePreferenceKey)
         #endif
         
-        #if DEBUG
-        // A private build shares the existing library. Respect an explicit Debug override,
-        // but avoid repeating setup for a library already configured by the regular app.
-        if Bundle.main.bundleIdentifier == "net.azimuthsystems.OpenEmuNX.debug",
-           FileManager.default.fileExists(atPath: libraryDirectory.appendingPathComponent("Library.storedata").path),
-           UserDefaults.standard.persistentDomain(forName: "net.azimuthsystems.OpenEmuNX")?[SetupAssistant.hasFinishedKey] as? Bool == true {
-            UserDefaults.standard.register(defaults: [SetupAssistant.hasFinishedKey: true])
-        }
-        #endif
-
         // Register defaults.
         UserDefaults.standard.register(defaults: [
             OELibraryDatabase.defaultDatabasePathKey: path,
@@ -195,7 +185,6 @@ class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
         // Must precede registerClass(): that call enumerates the Cores folder and
         // caches the result for the rest of the launch, so a stub deleted after it
         // would stay in the in-memory plugin list until the next restart.
-        installPortableSNESCoreIfNeeded()
         removeOrphanedRetroArchPlugins()
 
         OECorePlugin.registerClass()
@@ -205,31 +194,6 @@ class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
         OEVersionMigrationController.default.addMigratorTarget(self, selector: #selector(migrationRemoveCoreDefaults), forVersion: "2.0.3")
     }
     
-    /// A private app update carries the qualified SNES reader with it. Never
-    /// replace a newer/custom core, and retain the previous signed bundle intact.
-    private func installPortableSNESCoreIfNeeded() {
-        guard let plugins=Bundle.main.builtInPlugInsURL else{return}
-        let source=plugins.appendingPathComponent("Cores/SNES9x.oecoreplugin")
-        guard let shipped=Bundle(url:source),shipped.bundleIdentifier=="org.openemu.SNES9x",
-              shipped.object(forInfoDictionaryKey:"NXSNESCheckpointVersion") as? Int==1,
-              let version=shipped.object(forInfoDictionaryKey:"CFBundleVersion") as? String else{return}
-        let fm=FileManager.default,cores=URL.oeApplicationSupportDirectory.appendingPathComponent("Cores"),destination=cores.appendingPathComponent("SNES9x.oecoreplugin")
-        if let installed=Bundle(url:destination) {
-            guard installed.bundleIdentifier==shipped.bundleIdentifier,
-                  let old=installed.object(forInfoDictionaryKey:"CFBundleVersion") as? String else{return}
-            if installed.object(forInfoDictionaryKey:"NXSNESCheckpointVersion") as? Int==1 && version.compare(old,options:.numeric) != .orderedDescending{return}
-            guard old=="1.63.6",version.compare(old,options:.numeric) == .orderedDescending else{return}
-        }else if fm.fileExists(atPath:destination.path){return}
-        let staging=cores.appendingPathComponent(".SNES-update-"+UUID().uuidString)
-        let backup=URL.oeApplicationSupportDirectory.appendingPathComponent("Core Backups").appendingPathComponent(UUID().uuidString).appendingPathComponent("SNES9x.oecoreplugin")
-        do {
-            try fm.createDirectory(at:cores,withIntermediateDirectories:true)
-            try fm.copyItem(at:source,to:staging)
-            if fm.fileExists(atPath:destination.path){try fm.createDirectory(at:backup.deletingLastPathComponent(),withIntermediateDirectories:true);try fm.moveItem(at:destination,to:backup)}
-            do{try fm.moveItem(at:staging,to:destination)}catch{if fm.fileExists(atPath:backup.path){try? fm.moveItem(at:backup,to:destination)};throw error}
-        }catch{try? fm.removeItem(at:staging);NSLog("Portable SNES core update was deferred: %@",error.localizedDescription)}
-    }
-
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
@@ -359,8 +323,8 @@ class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
         
         // Set up alert with "Quit", "Select", and "Create".
         let alert = OEAlert()
-        alert.messageText = NSLocalizedString("Choose OpenEmu Library", comment: "")
-        alert.informativeText = NSLocalizedString("OpenEmu needs a library to continue. You may choose an existing OpenEmu library or create a new one", comment: "")
+        alert.messageText = NSLocalizedString("Choose OpenEmu-NX Library", comment: "")
+        alert.informativeText = NSLocalizedString("Choose an existing OpenEmu-NX library or create a new one.", comment: "")
         alert.defaultButtonTitle = NSLocalizedString("Choose Library…", comment: "")
         alert.alternateButtonTitle = NSLocalizedString("Create Library…", comment: "")
         alert.otherButtonTitle = NSLocalizedString("Quit", comment: "")
@@ -398,7 +362,7 @@ class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
             
             let savePanel = NSSavePanel()
             
-            savePanel.nameFieldStringValue = "OpenEmu Library"
+            savePanel.nameFieldStringValue = "OpenEmu-NX Library"
             
             if savePanel.runModal() == .OK {
                 
@@ -618,7 +582,7 @@ class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
                 continue
             }
 
-            if currentURL.hasPrefix(canonicalPrefix) {
+            if OECorePlugin.updatesWithApp(bundleID) || currentURL.hasPrefix(canonicalPrefix) {
                 continue
             }
 
@@ -1004,7 +968,7 @@ class AppDelegate: NSObject, UNUserNotificationCenterDelegate {
         // app launch.
         let alert = NSAlert()
         alert.messageText = NSLocalizedString("Permission reset", comment: "Headline shown after successfully resetting Input Monitoring permission")
-        alert.informativeText = NSLocalizedString("OpenEmu needs to relaunch to request Input Monitoring access again.", comment: "Message shown after successfully resetting Input Monitoring permission")
+        alert.informativeText = NSLocalizedString("OpenEmu-NX needs to relaunch to request Input Monitoring access again.", comment: "Message shown after successfully resetting Input Monitoring permission")
         alert.addButton(withTitle: NSLocalizedString("Relaunch Now", comment: "Button to relaunch OpenEmu after resetting Input Monitoring permission"))
         alert.runModal()
 
@@ -1368,7 +1332,8 @@ extension AppDelegate: NSMenuDelegate {
         logCorePluginInventory()
 
         DispatchQueue.main.async {
-            self.loadDatabase()
+            guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+            NXDataMigration.reviewBeforeOpeningLibrary { self.loadDatabase() }
         }
 
         /* Check if there is at least one metal-enabled device in the system.
@@ -1377,9 +1342,9 @@ extension AppDelegate: NSMenuDelegate {
         let metalDevices = MTLCopyAllDevices()
         if metalDevices.count == 0 {
             let metalAlert = NSAlert()
-            metalAlert.messageText = NSLocalizedString("Your Mac is too old for this version of OpenEmu", comment: "Message for the alert which appears when no Metal-enabled GPUs are detected")
-            metalAlert.informativeText = NSLocalizedString("Since version 2.1, OpenEmu requires a GPU which supports Metal. Metal is available on all Macs that support macOS 10.14 or later.\n\nAs OpenEmu does not work with your current hardware/software configuration, it will now close.", comment: "Informative text for the alert which appears when no Metal-enabled GPUs are detected")
-            metalAlert.addButton(withTitle: NSLocalizedString("Quit OpenEmu", comment: "Button title for the alert which appears when no Metal-enabled GPUs are detected"))
+            metalAlert.messageText = NSLocalizedString("Your Mac is too old for this version of OpenEmu-NX", comment: "Message for the alert which appears when no Metal-enabled GPUs are detected")
+            metalAlert.informativeText = NSLocalizedString("OpenEmu-NX requires a Mac with Metal support.", comment: "Informative text for the alert which appears when no Metal-enabled GPUs are detected")
+            metalAlert.addButton(withTitle: NSLocalizedString("Quit OpenEmu-NX", comment: "Button title for the alert which appears when no Metal-enabled GPUs are detected"))
             metalAlert.runModal()
             NSApp.terminate(nil)
         }

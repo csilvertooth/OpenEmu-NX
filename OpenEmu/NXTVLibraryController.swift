@@ -2131,7 +2131,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         if let cached=verifiedGames[rom.objectID],cached.fingerprint==stamp{return cached.sha}
         guard let source=rom.url else{throw NXDeviceLink.error("The game file is unavailable.")}
         let sha:String
-        if ["openemu.system.scd","openemu.system.psx"].contains(rom.game?.system?.systemIdentifier ?? "") {
+        if ["openemu.system.scd","openemu.system.psx","openemu.system.dc"].contains(rom.game?.system?.systemIdentifier ?? "") {
             let check=Task.detached{try NXDiscBundle.packageHash(source)}
             sha=try await withTaskCancellationHandler(operation:{try await check.value},onCancel:{check.cancel()})
         }else{sha=try await NetworkROMPreparation.shared.prepare(source:source,index:rom.archiveFileIndex?.intValue,retainedRoot:nil).sha256}
@@ -2244,7 +2244,10 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
                 let current = "\(index + 1) of \(total) · \(game.displayName)"
                 status.stringValue = "Preparing \(current)"
                 let stamp = fingerprint(rom)
-                let disc=["openemu.system.scd","openemu.system.psx"].contains(game.system?.systemIdentifier ?? "")
+                let disc=["openemu.system.scd","openemu.system.psx","openemu.system.dc"].contains(game.system?.systemIdentifier ?? "")
+                if game.system?.systemIdentifier=="openemu.system.dc", source.pathExtension.lowercased() != "gdi" {
+                    throw NXDeviceLink.error("Dreamcast needs a GDI file with its BIN and RAW tracks.")
+                }
                 if game.system?.systemIdentifier=="openemu.system.psx",source.pathExtension.lowercased() != "cue"{throw NXDeviceLink.error("PlayStation TV playback currently needs a CUE/BIN disc set. Choose its CUE file; CHD, ISO and playlists are not supported yet.")}
                 let payload:URL,sha:String,size:Int
                 if disc {
@@ -2273,7 +2276,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
                 if game.boxImage?.imageURL != nil && art.isEmpty{throw NXDeviceLink.error("The library cover could not be read. The game has not been sent; restore its artwork and try again.")}
                 guard art.count<=4*1024*1024 else{throw NXDeviceLink.error("Artwork exceeds 4 MB.")}
                 guard let system=game.system, self.tvSupported(system.systemIdentifier) else{throw NXDeviceLink.error("This TV core is not available yet.")}
-                let metadata:[String:Any] = ["id":sha,"name":game.displayName,"system":system.name,"systemIdentifier":system.systemIdentifier,"summary":String((game.gameDescription ?? "").prefix(8000)),"players":2,"rom":sha+"."+(["openemu.system.snes":"sfc","openemu.system.nes":"nes","openemu.system.fds":"fds","openemu.system.psx":"nxdisc","openemu.system.lynx":"lnx","openemu.system.scd":"nxdisc","openemu.system.sg":"md","openemu.system.sms":"sms","openemu.system.gg":"gg","openemu.system.sg1000":"sg","openemu.system.gb":"gb","openemu.system.gba":"gba"][system.systemIdentifier] ?? "rom")]
+                let metadata:[String:Any] = ["id":sha,"name":game.displayName,"system":system.name,"systemIdentifier":system.systemIdentifier,"summary":String((game.gameDescription ?? "").prefix(8000)),"players":2,"rom":sha+"."+(["openemu.system.snes":"sfc","openemu.system.nes":"nes","openemu.system.fds":"fds","openemu.system.psx":"nxdisc","openemu.system.dc":"nxdisc","openemu.system.lynx":"lnx","openemu.system.scd":"nxdisc","openemu.system.sg":"md","openemu.system.sms":"sms","openemu.system.gg":"gg","openemu.system.sg1000":"sg","openemu.system.gb":"gb","openemu.system.gba":"gba"][system.systemIdentifier] ?? "rom")]
                 try Task.checkCancellation()
                 let capabilities=try await channel.request(["action":"begin","game":metadata,"rom_size":size,"art_size":art.count])
                 do{

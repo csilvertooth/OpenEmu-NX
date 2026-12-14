@@ -8,8 +8,6 @@
 	<string>OpenEmu-NX</string>
 	<key>OELegacyApplicationSupportFolder</key>
 	<string>OpenEmu</string>
-	<key>OELegacyPreferencesDomain</key>
-	<string>org.openemu.OpenEmu</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

@@ -3,6 +3,7 @@
 */
 
 #include "types.h"
+#include <cstring>
 
 #include "../sh4_interpreter.h"
 #include "../sh4_opcode_list.h"
@@ -17,6 +18,7 @@
 Sh4ICache icache;
 Sh4OCache ocache;
 Sh4Interpreter *Sh4Interpreter::Instance;
+
 
 void Sh4Interpreter::ExecuteOpcode(u16 op)
 {
@@ -38,6 +40,7 @@ u16 Sh4Interpreter::ReadNexOp()
 	return IReadMem16(addr);
 }
 
+
 void Sh4Interpreter::Run()
 {
 	Instance = this;
@@ -49,9 +52,7 @@ void Sh4Interpreter::Run()
 			try {
 				do
 				{
-					u32 op = ReadNexOp();
-
-					ExecuteOpcode(op);
+					ExecuteOpcode(ReadNexOp());
 				} while (ctx->cycle_counter > 0);
 				ctx->cycle_counter += SH4_TIMESLICE;
 				UpdateSystem_INTC();

@@ -88,6 +88,9 @@ final class MTL3DGameRenderer: GameRenderer {
     }
     
     func resumeFPSLimiting() {
+        // Inline Metal cores finish the texture in executeFrame. Only a
+        // separate rendering thread can signal the alternate-frame semaphore.
+        guard gameCore.hasAlternateRenderingThread else { return }
         guard isFPSLimiting.load(ordering: .sequentiallyConsistent) != 1
         else { return }
         

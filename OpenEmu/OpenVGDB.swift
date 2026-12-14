@@ -127,7 +127,7 @@ final class OpenVGDB: NSObject {
         var request = URLRequest(url: OpenVGDB.updateURL, cachePolicy: .reloadIgnoringCacheData, timeoutInterval: 30)
         request.setValue("OpenEmu", forHTTPHeaderField: "User-Agent")
         
-        let task = URLSession.shared.dataTask(with: request) { result, response, error in
+        let task = URLSession.nxSession.dataTask(with: request) { result, response, error in
             
             if let result = result {
                 let releases = try? JSONSerialization.jsonObject(with: result, options: .allowFragments) as? [AnyHashable]
@@ -185,7 +185,7 @@ final class OpenVGDB: NSObject {
             
             let request = URLRequest(url: url)
             
-            let downloadSession = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
+            let downloadSession = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: .main)
             self.downloadSession = downloadSession
             
             let downloadTask = downloadSession.downloadTask(with: request)

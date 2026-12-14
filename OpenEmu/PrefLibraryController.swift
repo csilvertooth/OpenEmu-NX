@@ -61,7 +61,10 @@ final class PrefLibraryController: NSViewController {
         let dataFolderButton = NSButton(title: "Open \(URL.oeApplicationSupportDirectory.lastPathComponent) Data Folder…", target: self, action: #selector(openDataFolder(_:)))
         dataFolderButton.bezelStyle = .rounded
         dataFolderButton.toolTip = "Open the folder containing your cores, bindings, save states, multiplayer sessions, and preferences snapshot."
-        let dataFolderRow = gridView.addRow(with: [NSTextField(labelWithString: "App Data:"), dataFolderButton])
+        let review = NSButton(title: "Review Older Data…", target: self, action: #selector(reviewOlderData))
+        let actions = NSStackView(views: [dataFolderButton, review])
+        actions.spacing = 8
+        let dataFolderRow = gridView.addRow(with: [NSTextField(labelWithString: "App Data:"), actions])
         dataFolderRow.topPadding = 12
         dataFolderRow.bottomPadding = 6
 
@@ -90,6 +93,10 @@ final class PrefLibraryController: NSViewController {
     
     // MARK: - Actions
     
+    @objc private func reviewOlderData() {
+        NXDataMigration.requestReview()
+    }
+
     @IBAction func openDataFolder(_ sender: Any?) {
         let folder = URL.oeApplicationSupportDirectory
         do {

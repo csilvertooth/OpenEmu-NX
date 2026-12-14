@@ -30,12 +30,7 @@ public extension ShaderCompilerOptions {
     static func makeOptions() -> ShaderCompilerOptions {
         let options = ShaderCompilerOptions()
         
-        guard
-            let url = try? FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
-        else { return options }
-        
-        options.cacheDir = url.appendingPathComponent(OEApplicationSupportFolderName(), isDirectory: true).appendingPathComponent("Shaders", isDirectory: true)
-        
+        options.cacheDir = OEApplicationSupportDirectoryURL().appendingPathComponent("Caches/Shaders", isDirectory: true)
         return options
     }
 }

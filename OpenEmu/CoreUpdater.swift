@@ -48,6 +48,13 @@ final class CoreUpdater: NSObject {
     private var lastCoreListURLTask: URLSessionDataTask?
     private var pendingCoreListCompletionHandlers: [(_ error: Error?) -> Void] = []
     private var pendingUserInitiatedDownloads: Set<CoreDownload> = []
+    // Appcasts complete independently. Avoid presenting only the first core to respond.
+    private let pendingSystems = NSCountedSet()
+
+    func isLoadingDownloads(for id: String) -> Bool {
+        pendingSystems.contains(id)
+    }
+
     private var oeKnownCoreIDs: Set<String> = []
     
     // Backup directory
@@ -84,7 +91,7 @@ final class CoreUpdater: NSObject {
         
         for plugin in OECorePlugin.allPlugins {
             let coreID = plugin.bundleIdentifier.lowercased()
-            guard !oeKnownCoreIDs.contains(coreID) else { continue }
+            guard !OECorePlugin.updatesWithApp(coreID), !oeKnownCoreIDs.contains(coreID) else { continue }
             // `infoDictionary` is cached at plugin load. Stale URLs on disk are
             // rewritten by `AppDelegate.refreshStaleCoreFeedURLs()` at launch,
             // but the rewrite only takes effect from the *next* launch onwards.
@@ -102,7 +109,7 @@ final class CoreUpdater: NSObject {
     private func checkForUpdateInformation(url: URL, plugin: OECorePlugin, handler: @escaping (CoreAppcastItem) -> Void) {
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        let task = URLSession.shared.dataTask(with: request) { data, response, error in
+        let task = URLSession.nxSession.dataTask(with: request) { data, response, error in
             if let error {
                 if #available(macOS 11.0, *) {
                     Logger.download.error("Failed to download \(url, privacy: .public): \(error, privacy: .public)")
@@ -175,7 +182,7 @@ final class CoreUpdater: NSObject {
         
         var coreListRequest = URLRequest(url: coreListURL)
         coreListRequest.cachePolicy = .reloadIgnoringLocalCacheData
-        lastCoreListURLTask = URLSession.shared.dataTask(with: coreListRequest) { data, response, error in
+        lastCoreListURLTask = URLSession.nxSession.dataTask(with: coreListRequest) { data, response, error in
             defer {
                 DispatchQueue.main.async {
                     if error == nil {
@@ -217,11 +224,15 @@ final class CoreUpdater: NSObject {
                     for coreNode in coreNodes {
                         guard
                             let coreID = coreNode.attribute(forName: "id")?.stringValue?.lowercased(),
+                            !OECorePlugin.updatesWithApp(coreID),
                             let coreName = coreNode.attribute(forName: "name")?.stringValue,
                             let systemNodes = try? coreNode.nodes(forXPath: "./systems/system") as? [XMLElement],
                             let appcastURLString = coreNode.attribute(forName: "appcastURL")?.stringValue,
                             let appcastURL = URL(string: appcastURLString)
                         else { continue }
+
+                        let ids = systemNodes.compactMap { $0.attribute(forName: "id")?.stringValue }
+                        for id in ids { self.pendingSystems.add(id) }
 
                         // If already installed, refresh its appcast from oecores.xml so
                         // "Check for Update" uses our fork's appcast, not upstream's.
@@ -229,8 +240,13 @@ final class CoreUpdater: NSObject {
                             let appcast = CoreAppcast(url: appcastURL)
                             appcast.fetch {
                                 DispatchQueue.main.async {
-                                    if let item = appcast.items.first(where: { $0.isSupported }),
-                                       SUStandardVersionComparator.default.compareVersion(item.version, toVersion: existing.version) == .orderedDescending {
+                                    for id in ids { self.pendingSystems.remove(id) }
+                                    // The catalog also contains cores the user never installed.
+                                    // Refresh their metadata without treating them as updates.
+                                    if existing.canBeInstalled {
+                                        existing.appcastItem = appcast.items.first(where: { $0.isSupported })
+                                    } else if let item = appcast.items.first(where: { $0.isSupported }),
+                                              SUStandardVersionComparator.default.compareVersion(item.version, toVersion: existing.version) == .orderedDescending {
                                         existing.appcastItem = item
                                         existing.hasUpdate = true
                                         if self.autoInstall {
@@ -247,20 +263,8 @@ final class CoreUpdater: NSObject {
                         download.name = coreName
                         download.bundleIdentifier = coreID
                         
-                        var systemNames: [String] = []
-                        var systemIdentifiers: [String] = []
-                        
-                        for systemNode in systemNodes {
-                            if let systemName = systemNode.stringValue {
-                                systemNames.append(systemName)
-                            }
-                            if let systemIdentifier = systemNode.attribute(forName: "id")?.stringValue {
-                                systemIdentifiers.append(systemIdentifier)
-                            }
-                        }
-                        
-                        download.systemNames = systemNames
-                        download.systemIdentifiers = systemIdentifiers
+                        download.systemNames = systemNodes.compactMap { $0.stringValue }
+                        download.systemIdentifiers = ids
                         download.canBeInstalled = true
                         
                         let appcast = CoreAppcast(url: appcastURL)
@@ -270,6 +274,7 @@ final class CoreUpdater: NSObject {
                             download.delegate = self
                             
                             DispatchQueue.main.async {
+                                for id in ids { self.pendingSystems.remove(id) }
                                 if download == self.coreDownload {
                                     download.start()
                                 }
@@ -293,46 +298,29 @@ final class CoreUpdater: NSObject {
     
     // MARK: - Installing with OEAlert
     
+    // coreList is sorted by name, matching the automatic core picker.
+    func downloads(for systemIdentifier: String) -> [CoreDownload] {
+        var candidates = coreList.filter {
+            $0.canBeInstalled && $0.appcastItem != nil && $0.systemIdentifiers.contains(systemIdentifier)
+        }
+        if let preferred = UserDefaults.standard.string(forKey: "defaultCore.\(systemIdentifier)"),
+           let index = candidates.firstIndex(where: { preferred.caseInsensitiveCompare($0.bundleIdentifier) == .orderedSame }) {
+            let match = candidates.remove(at: index)
+            candidates.insert(match, at: 0)
+        }
+        return candidates
+    }
+
     func installCore(for game: OEDBGame, withCompletionHandler handler: @escaping (_ plugin: OECorePlugin?, _ error: Error?) -> Void) {
         
         let systemIdentifier = game.system?.systemIdentifier ?? ""
-        var validPlugins = coreList.filter { $0.systemIdentifiers.contains(systemIdentifier) }
-        
-        if !validPlugins.isEmpty {
-            let download: CoreDownload
-            
-            if validPlugins.count == 1 {
-                download = validPlugins.first!
-            } else {
-                // Sort by core name alphabetically to match our automatic core picker behavior
-                validPlugins.sort {
-                    $0.name.localizedStandardCompare($1.name) == .orderedAscending
-                }
-                
-                // Check if a core is set as default in AppDelegate
-                var defaultCore: CoreDownload?
-                let key = "defaultCore.\(systemIdentifier)"
-                if let defaultCoreID = UserDefaults.standard.string(forKey: key) {
-                    defaultCore = validPlugins.first(where: { defaultCoreID.caseInsensitiveCompare($0.bundleIdentifier) == .orderedSame })
-                }
-                
-                // Use default core plugin for this system, otherwise just use first found from the sorted list
-                if let defaultCore {
-                    download = defaultCore
-                } else {
-                    download = validPlugins.first!
-                }
-            }
-            
-            let coreName = download.name
-            let message = String(format: NSLocalizedString("OpenEmu uses 'Cores' to emulate games. You need the %@ Core to play %@", comment: ""), coreName, game.displayName)
-            installCore(with: download, message: message, completionHandler: handler)
-        }
-        else {
-            handler(nil, Errors.noDownloadableCoreForIdentifierError)
-        }
+        let choices = downloads(for: systemIdentifier)
+        let message = choices.count > 1
+            ? "Choose a core to install for “\(game.displayName)”."
+            : "Install \(choices.first?.name ?? "a core") to play “\(game.displayName)”?"
+        installCore(choosingFrom: choices, message: message, completionHandler: handler)
     }
-    
+
     /// Whether a core with this bundle identifier could still be obtained — either
     /// it is installed, or it is offered by the core feed. False means there is no
     /// route to it at all, so offering the user a "switch to that core" action would
@@ -348,16 +336,31 @@ final class CoreUpdater: NSObject {
         if let download = coresDict[coreID] {
             let coreName = download.name
             let message = String(format: NSLocalizedString("To launch the save state %@ you will need to install the '%@' Core", comment: ""), state.displayName, coreName)
-            installCore(with: download, message: message, completionHandler: handler)
+            installCore(choosingFrom: [download], message: message, completionHandler: handler)
         } else {
             handler(nil, Errors.noDownloadableCoreForIdentifierError)
         }
     }
     
-    func installCore(with download: CoreDownload, message: String, completionHandler handler: @escaping (_ plugin: OECorePlugin?, _ error: Error?) -> Void) {
+    func installCore(choosingFrom choices: [CoreDownload], message: String, completionHandler handler: @escaping (_ plugin: OECorePlugin?, _ error: Error?) -> Void) {
         
+        guard let download = choices.first else {
+            handler(nil, Errors.noDownloadableCoreForIdentifierError)
+            return
+        }
         let alert = OEAlert()
-        alert.messageText = NSLocalizedString("Missing Core", comment: "")
+        if choices.count > 1 {
+            let picker = NSPopUpButton(frame: .zero, pullsDown: false)
+            picker.setAccessibilityLabel("Emulator core")
+            for core in choices {
+                let item = NSMenuItem(title: core.name, action: nil, keyEquivalent: "")
+                item.representedObject = core.bundleIdentifier.lowercased()
+                picker.menu?.addItem(item)
+            }
+            picker.selectItem(at: 0)
+            alert.choiceButton = picker
+        }
+        alert.messageText = choices.count > 1 ? "Choose a Core" : NSLocalizedString("Missing Core", comment: "")
         alert.informativeText = message
         alert.defaultButtonTitle = NSLocalizedString("Install", comment: "")
         alert.alternateButtonTitle = NSLocalizedString("Cancel", comment: "")
@@ -465,6 +468,11 @@ final class CoreUpdater: NSObject {
     }
     
     @objc func startInstall() {
+        if let selected = alert?.choiceButton?.selectedItem?.representedObject as? String {
+            coreIdentifier = selected
+        }
+        alert?.choiceButton = nil
+        alert?.alternateButtonTitle = NSLocalizedString("Cancel", comment: "")
         alert?.messageText = NSLocalizedString("Downloading and Installing Core…", comment: "")
         alert?.informativeText = ""
         alert?.defaultButtonTitle = ""
@@ -482,10 +490,11 @@ final class CoreUpdater: NSObject {
             alert?.alternateButtonTitle = ""
             alert?.setDefaultButtonAction(#selector(OEAlert.buttonAction(_:)), andTarget: alert)
             alert?.showsProgressbar = false
-            
+            alert?.layoutWindowIfNeeded()
             return
         }
         
+        alert?.layoutWindowIfNeeded()
         coreDownload = pluginDL
         
         // Backup before updating
@@ -543,6 +552,8 @@ extension CoreUpdater: CoreDownloadDelegate {
     
     func coreDownloadDidFinish(_ download: CoreDownload) {
         updateCoreList()
+        // The sidebar filters enabled systems by installed core availability.
+        NotificationCenter.default.post(name: .OEDBSystemAvailabilityDidChange, object: nil)
         
         download.removeObserver(self, forKeyPath: #keyPath(CoreDownload.progress), context: &CoreDownloadProgressContext)
         
@@ -586,13 +597,13 @@ extension CoreUpdater {
     private func updaterDidFindValidUpdate(for plugin: OECorePlugin, item: CoreAppcastItem) {
         
         let coreID = plugin.bundleIdentifier.lowercased()
-        let download = coresDict[coreID]
-        download?.hasUpdate = true
-        download?.appcastItem = item
-        download?.delegate = self
-        
+        guard let download = coresDict[coreID], !download.canBeInstalled else { return }
+        download.hasUpdate = true
+        download.appcastItem = item
+        download.delegate = self
+
         if autoInstall {
-            download?.start()
+            download.start()
         }
         
         updateCoreList()
@@ -612,7 +623,7 @@ private final class CoreAppcast {
         let url = url
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        let task = URLSession.shared.dataTask(with: request) { data, response, error in
+        let task = URLSession.nxSession.dataTask(with: request) { data, response, error in
             defer { handler?() }
             
             guard let data else { return }

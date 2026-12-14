@@ -85,7 +85,7 @@ final class OECredentialStore {
         directory: URL.oeApplicationSupportDirectory,
         bundleID: Bundle.main.bundleIdentifier ?? "org.openemu.OpenEmu",
         hardwareUUID: OECredentialStore.hardwareUUID(),
-        migratesFromKeychain: true
+        migratesFromKeychain: !UserDefaults.standard.bool(forKey: "NXCleanStart")
     )
 
     // MARK: - Storage path

@@ -43,11 +43,9 @@
 #include "input/gamepad_device.h"
 #include "audio/audiostream.h"
 #include "ui/gui.h"
-#include "rend/gles/gles.h"
 #include "hw/mem/addrspace.h"
 #include "hw/sh4/sh4_mem.h"
 #include "oslib/oslib.h"
-#include "wsi/osx.h"
 #include "cheats.h"
 
 #define RC_CLIENT_SUPPORTS_HASH 1
@@ -56,7 +54,11 @@
 #import "OERetroAchievementsTransport.h"
 #import "OERetroAchievementsBridge.h"
 
-#include <OpenGL/gl3.h>
+#import <Metal/Metal.h>
+void nx_dc_init_surface(void *);
+void nx_dc_present();
+void nx_dc_term_surface();
+void *nx_dc_completed_texture();
 #include <mach/mach_time.h>
 #include <sys/stat.h>
 
@@ -141,6 +143,9 @@ static OpenEmuAudioBackend openEmuAudioBackend;
     int _videoHeight;
     BOOL _isInitialized;
     BOOL _emuInitialized;
+    BOOL _vkReady, _loaded, _rendererReady, _loadFailed;
+    id<MTLCommandQueue> _copyQueue;
+    id<MTLTexture> _videoTexture;
     double _frameInterval;
     OERetroAchievementsBridge *_raBridge;
     NSMutableDictionary<NSString *, NSNumber *> *_cheatList;
@@ -224,7 +229,9 @@ static uint32_t flycast_rc_read_memory(uint32_t address, uint8_t *buffer,
     add_system_data_dir(supportPath.fileSystemRepresentation);
     add_system_data_dir(biosPath.fileSystemRepresentation);
 
-    config::RendererType = RenderType::OpenGL;
+    config::RendererType = RenderType::Vulkan;
+    settings.display.width = _videoWidth;
+    settings.display.height = _videoHeight;
     config::AudioBackend.set("openemu");
     // JIT was previously disabled due to a race under non-threaded rendering (#46cdc996).
     // Threaded rendering is always active in this build so that race does not apply.
@@ -261,13 +268,12 @@ static uint32_t flycast_rc_read_memory(uint32_t address, uint8_t *buffer,
     [_raBridge shutdown];
     _raBridge = nil;
 
-    if (_isInitialized) {
-        emu.stop();
-        emu.unloadGame();
-        rend_term_renderer();
-        theGLContext.term();
-        _isInitialized = NO;
-    }
+    if (_isInitialized) emu.stop();
+    if (_loaded) emu.unloadGame();
+    if (_rendererReady) rend_term_renderer();
+    if (_vkReady) nx_dc_term_surface();
+    _isInitialized = _loaded = _rendererReady = _vkReady = _loadFailed = NO;
+    _videoTexture = nil;
     os_UninstallFaultHandler();
     if (_emuInitialized) {
         emu.term();
@@ -381,11 +387,17 @@ static uint32_t flycast_rc_read_memory(uint32_t address, uint8_t *buffer,
 
 - (void)executeFrame
 {
+    if (_loadFailed) return;
     if (!_isInitialized) {
         try {
             gui_init();
-            theGLContext.init();
+            nx_dc_init_surface(nullptr);
+            _vkReady = YES;
+            config::setTransient("config", "Dreamcast.Cable", "0");
             emu.loadGame(_romPath.fileSystemRepresentation);
+            _loaded = YES;
+            config::RendererType = RenderType::Vulkan;
+            config::ThreadedRendering.override(true);
             // loadGame calls reset()+load() which clears all settings — re-apply after it returns.
             config::DynarecEnabled.override(true);  // JIT race was non-threaded-rendering only; threaded is always active
             config::AudioBackend.set("openemu");    // reset() clears this to "auto"; restore before InitAudio()
@@ -394,6 +406,7 @@ static uint32_t flycast_rc_read_memory(uint32_t address, uint8_t *buffer,
             // black screen. Force HLE on for any user without a real Dreamcast BIOS installed.
             config::UseReios.override(true);
             rend_init_renderer();
+            _rendererReady = YES;
             emu.start();
             gui_setState(GuiState::Closed);
             _isInitialized = YES;
@@ -405,15 +418,35 @@ static uint32_t flycast_rc_read_memory(uint32_t address, uint8_t *buffer,
             // ones OpenEmu has queued now that the game (and its gameId) is loaded.
             [self applyCheats];
         } catch (const std::exception &e) {
+            _loadFailed = YES;
             NSLog(@"[Flycast] Error loading game: %s", e.what());
             return;
         } catch (...) {
+            _loadFailed = YES;
             NSLog(@"[Flycast] Unknown error loading game");
             return;
         }
     }
 
     emu.render();
+    id<MTLTexture> source = (__bridge id<MTLTexture>)nx_dc_completed_texture();
+    if (source) {
+        // The swapchain owns its images. Give OpenEmu a distinct shader-readable
+        // texture that remains valid while subsequent frames are in flight.
+        MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:source.pixelFormat
+            width:source.width height:source.height mipmapped:NO];
+        desc.storageMode = MTLStorageModePrivate;
+        desc.usage = MTLTextureUsageShaderRead;
+        id<MTLTexture> frame = [_copyQueue.device newTextureWithDescriptor:desc];
+        id<MTLCommandBuffer> copy = [_copyQueue commandBuffer];
+        id<MTLBlitCommandEncoder> blit = [copy blitCommandEncoder];
+        [blit copyFromTexture:source toTexture:frame];
+        [blit endEncoding];
+        [copy commit];
+        [copy waitUntilCompleted];
+        if (copy.status == MTLCommandBufferStatusCompleted) _videoTexture = frame;
+    }
+    nx_dc_present();
 
     [_raBridge doFrame];
 }
@@ -422,7 +455,19 @@ static uint32_t flycast_rc_read_memory(uint32_t address, uint8_t *buffer,
 
 - (OEGameCoreRendering)gameCoreRendering
 {
-    return OEGameCoreRenderingOpenGL3Video;
+    return OEGameCoreRenderingMetal2;
+}
+
+- (void)createMetalTextureWithDevice:(id<MTLDevice>)device
+{
+    _copyQueue = [device newCommandQueue];
+}
+
+- (id<MTLTexture>)metalTexture { return _videoTexture; }
+- (uint32_t)pixelFormat { return 0x80E1; } // BGRA
+- (uint32_t)pixelType { return 0x8367; } // unsigned 8:8:8:8 reversed
+- (const void *)videoBuffer {
+    return nullptr;
 }
 
 - (BOOL)needsDoubleBufferedFBO

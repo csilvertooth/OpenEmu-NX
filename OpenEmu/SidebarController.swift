@@ -770,7 +770,7 @@ extension SidebarController: NSMenuDelegate {
                     let item = NSMenuItem()
                     item.title = coreName
                     item.action = #selector(changeDefaultCore(_:))
-                    item.state = coreIdentifier == defaultCoreIdentifier ? .on : .off
+                    item.state = defaultCoreIdentifier?.caseInsensitiveCompare(coreIdentifier) == .orderedSame ? .on : .off
                     item.representedObject = ["core": coreIdentifier,
                                               "system": systemIdentifier]
                     submenu.addItem(item)

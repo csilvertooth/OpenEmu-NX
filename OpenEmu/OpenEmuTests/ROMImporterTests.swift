@@ -81,6 +81,17 @@ class ROMImporterTests: XCTestCase {
         XCTAssertEqual(ImportOperation.importCandidates(in: [data, cue]), [data, cue])
     }
 
+    func testDreamcastImportQueuesDescriptorWithoutItsTracks() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let disc = try makeDreamcastGDITestFolder(at: folder, trackPayload: "audio")
+        let tracks = ["track01.bin", "track02.raw", "track03.bin"].map { folder.appendingPathComponent($0) }
+        let cartridge = folder.appendingPathComponent("Cartridge.bin")
+        try Data([1]).write(to: cartridge)
+        XCTAssertEqual(ImportOperation.importCandidates(in: tracks + [disc, cartridge]), [disc, cartridge])
+        XCTAssertEqual(ImportOperation.importCandidates(in: tracks), tracks)
+    }
+
     func testDreamcastGDIContentHashUsesReferencedTracks() throws {
         let rootURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("OpenEmu-GDIHashTests-")

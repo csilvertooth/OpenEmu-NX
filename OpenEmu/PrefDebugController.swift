@@ -454,7 +454,7 @@ final class PrefDebugController: NSViewController {
         var request = URLRequest(url: releasesURL, cachePolicy: .reloadIgnoringCacheData, timeoutInterval: 30)
         request.setValue("OpenEmu", forHTTPHeaderField: "User-Agent")
         
-        let task = URLSession.shared.dataTask(with: request) { result, response, error in
+        let task = URLSession.nxSession.dataTask(with: request) { result, response, error in
             
             if let result = result,
                let releases = try? JSONSerialization.jsonObject(with: result, options: .allowFragments) as? [AnyHashable],
@@ -464,7 +464,7 @@ final class PrefDebugController: NSViewController {
                 
                 DispatchQueue.main.async {
                     let request = URLRequest(url: url)
-                    let downloadSession = URLSession(configuration: .default)
+                    let downloadSession = URLSession(configuration: .ephemeral)
                     let downloadTask = downloadSession.downloadTask(with: request) { location, response, error in
                         
                         if let location = location {

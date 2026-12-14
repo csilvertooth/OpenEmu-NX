@@ -27,6 +27,7 @@
 #include "desc_set.h"
 #include <array>
 #include <unordered_map>
+#include <map>
 
 class DescriptorSets
 {
@@ -43,6 +44,7 @@ public:
 	{
 		perFrameDescSet = perFrameAlloc.alloc();
 		perPolyDescSets.clear();
+		textureSets.clear();
 
 		std::vector<vk::DescriptorBufferInfo> bufferInfos;
 		bufferInfos.emplace_back(buffer, vertexUniformOffset, sizeof(VertexShaderUniforms));
@@ -80,6 +82,23 @@ public:
 			vk::DeviceSize uniformOffset, vk::DeviceSize lightOffset, bool punchThrough)
 	{
 		vk::DescriptorSet perPolyDescSet;
+		// Dreamcast draws have no per-poly uniforms. Reuse identical image and
+		// sampler bindings for this frame, including non-adjacent polygons.
+		if (!poly.isNaomi2() && poly.texture)
+		{
+			auto view = static_cast<Texture *>(poly.texture)->GetReadOnlyImageView();
+			auto sampler = samplerManager->GetSampler(poly, punchThrough);
+			auto [it, inserted] = textureSets.try_emplace(std::make_pair(view, sampler));
+			if (inserted)
+			{
+				it->second = perPolyAlloc.alloc();
+				vk::DescriptorImageInfo info(sampler, view, vk::ImageLayout::eShaderReadOnlyOptimal);
+				vk::WriteDescriptorSet write(it->second, 0, 0, vk::DescriptorType::eCombinedImageSampler, info);
+				getContext()->GetDevice().updateDescriptorSets(write, nullptr);
+			}
+			cmdBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout, 1, it->second, nullptr);
+			return;
+		}
 		auto it = perPolyDescSets.find(&poly);
 		if (it == perPolyDescSets.end())
 		{
@@ -151,6 +170,7 @@ public:
 		perPolyAlloc.nextFrame();
 		perFrameDescSet = vk::DescriptorSet{};
 		perPolyDescSets.clear();
+		textureSets.clear();
 	}
 
 	void term()
@@ -167,6 +187,7 @@ private:
 	DynamicDescSetAlloc perPolyAlloc;
 	vk::DescriptorSet perFrameDescSet = {};
 	std::unordered_map<const void *, vk::DescriptorSet> perPolyDescSets;
+	std::map<std::pair<vk::ImageView, vk::Sampler>, vk::DescriptorSet> textureSets;
 
 	SamplerManager* samplerManager = nullptr;
 };

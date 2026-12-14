@@ -56,7 +56,7 @@ final class CoreDownload: NSObject {
         
         assert(downloadSession == nil, "There shouldn't be a previous download session.")
         
-        let downloadSession = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
+        let downloadSession = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: .main)
         downloadSession.sessionDescription = bundleIdentifier
         self.downloadSession = downloadSession
         

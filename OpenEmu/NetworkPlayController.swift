@@ -265,6 +265,21 @@ private final class NetworkPlayIdentifierEditor: NSTextView {
     override func updateCandidates() {}
 }
 
+// The wizard recommends the same cores the Network Play runtime actually uses.
+enum NetworkPlayCore {
+    private static let profiles = [
+        ("openemu.system.snes", "SNES9x"),
+        ("openemu.system.nes", "Nestopia"),
+        ("openemu.system.sg", "GenesisPlus"),
+        ("openemu.system.gba", "mGBA")
+    ]
+    static let consoles = profiles.map { $0.0 }
+
+    static func name(for system: String) -> String? {
+        profiles.first { $0.0 == system }?.1
+    }
+}
+
 @MainActor
 final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     static let shared = NetworkPlayController()
@@ -1836,9 +1851,12 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         for key in ["NX_NETPLAY_BACKEND", "NX_NETPLAY_CORE", "NX_NETPLAY_SYSTEM", "NX_NETPLAY_VIEW", "NX_NETPLAY_PLAYERS"] { environment.removeValue(forKey: key) }
         let profile = (room?["compatibility"] as? [String: Any])?["profile"] as? String ?? ""
         let system = selectedSystem ?? (profile.hasPrefix("oe1.nes.") ? "openemu.system.nes" : profile.hasPrefix("oe1.sg.") ? "openemu.system.sg" : profile.hasPrefix("oe1.gbalink.") ? "openemu.system.gba" : "openemu.system.snes")
-        if system == "openemu.system.snes" { environment["NX_NETPLAY_BACKEND"] = "snes9x"; environment["NX_NETPLAY_PLAYERS"] = String(selectedPlayerCount); return environment }
-        if system == "openemu.system.nes" || system == "openemu.system.sg" || system == "openemu.system.gba" {
-            let coreName = system == "openemu.system.nes" ? "Nestopia" : system == "openemu.system.sg" ? "GenesisPlus" : "mGBA"
+        if let coreName = NetworkPlayCore.name(for: system) {
+            if system == "openemu.system.snes" {
+                environment["NX_NETPLAY_BACKEND"] = coreName.lowercased()
+                environment["NX_NETPLAY_PLAYERS"] = String(selectedPlayerCount)
+                return environment
+            }
             let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/NetworkPlay/Cores/\(coreName).oecoreplugin")
             let core = FileManager.default.fileExists(atPath: bundled.path) ? bundled : URL.oeApplicationSupportDirectory.appendingPathComponent("Cores/\(coreName).oecoreplugin")
             guard let bundle = Bundle(url: core), bundle.bundleIdentifier == "org.openemu.\(coreName)",

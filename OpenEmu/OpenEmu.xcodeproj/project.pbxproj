@@ -159,9 +159,6 @@
 		141554211442B7B100A01683 /* OEN64SystemResponder.m in Sources */ = {isa = PBXBuildFile; fileRef = 141554201442B7B100A01683 /* OEN64SystemResponder.m */; };
 		14CB5DAA16FE1F8300342817 /* OEAudioDeviceManager.m in Sources */ = {isa = PBXBuildFile; fileRef = 14CB5DA916FE1F8300342817 /* OEAudioDeviceManager.m */; };
 		14F6A926168180D00071386D /* GameWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F6A925168180CF0071386D /* GameWindowController.swift */; };
-		1B32151514DDD49E00C5B50A /* OpenEmu.dae in Resources */ = {isa = PBXBuildFile; fileRef = 1B32151214DDD06500C5B50A /* OpenEmu.dae */; };
-		1B32151614DDD49E00C5B50A /* OpenEmuText.dae in Resources */ = {isa = PBXBuildFile; fileRef = 1B32151314DDD06500C5B50A /* OpenEmuText.dae */; };
-		1B6DA4A914DDE6A40067F7F6 /* SetupAssistantQCOpenGLLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B6DA4A814DDE6A40067F7F6 /* SetupAssistantQCOpenGLLayer.swift */; };
 		1BB9BDE24AAA476991EB4F41 /* Arcade.oesystemplugin in Copy System Plugins to App Plugins */ = {isa = PBXBuildFile; fileRef = 945E42FB1517F2B500057D08 /* Arcade.oesystemplugin */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		1BFC26D0116C1CA300B95689 /* OpenEmuHelperApp in Resources */ = {isa = PBXBuildFile; fileRef = 1BEF2A9411682A530090F72B /* OpenEmuHelperApp */; };
 		1E0E90051A8932BB72161909 /* PrefCloudSyncController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EF37C00BE9099269AB29467 /* PrefCloudSyncController.swift */; };
@@ -311,11 +308,9 @@
 		839310BC147802380020058E /* CoreDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 839310BB147802380020058E /* CoreDownload.swift */; };
 		83955CB5165D939100572B34 /* BlankSlateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83955CB4165D939100572B34 /* BlankSlateView.swift */; };
 		8397082F163C405000E04871 /* 0.2 to 0.3.xcmappingmodel in Sources */ = {isa = PBXBuildFile; fileRef = 8397082E163C405000E04871 /* 0.2 to 0.3.xcmappingmodel */; };
-		83AAC32914581699005ADD16 /* SetupAssistantBackgroundView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83AAC32814581699005ADD16 /* SetupAssistantBackgroundView.swift */; };
 		83AB259917A6A432009C80BC /* ControlsSectionTitleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83AB259817A6A432009C80BC /* ControlsSectionTitleView.swift */; };
 		83B04E411968610F00CB985E /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 83B04E3D1968610F00CB985E /* InfoPlist.strings */; };
 		83B04E421968610F00CB985E /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 83B04E3F1968610F00CB985E /* Localizable.strings */; };
-		83BABBEE1458978B0097F6B2 /* SetupAssistantTableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83BABBED1458978B0097F6B2 /* SetupAssistantTableView.swift */; };
 		83BC345E1516456000F05A2B /* OEAlert+Additions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83BC345D1516455F00F05A2B /* OEAlert+Additions.swift */; };
 		83C68ED114483579000F720A /* OEAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83C68ED014483579000F720A /* OEAlert.swift */; };
 		83C6C1DC190536CC00DD7B13 /* OEDBImageMigrationPolicy.m in Sources */ = {isa = PBXBuildFile; fileRef = 83C6C1DB190536CC00DD7B13 /* OEDBImageMigrationPolicy.m */; };
@@ -334,7 +329,6 @@
 		83FE9646196859D300DD8DB9 /* PrefGameplayController.xib in Resources */ = {isa = PBXBuildFile; fileRef = 8F40EB7B1C1072B100683055 /* PrefGameplayController.xib */; };
 		83FE964A196859F800DD8DB9 /* PrefLibraryController.xib in Resources */ = {isa = PBXBuildFile; fileRef = 8F40EB7C1C1072B100683055 /* PrefLibraryController.xib */; };
 		83FE965919685F6700DD8DB9 /* GameScanner.xib in Resources */ = {isa = PBXBuildFile; fileRef = 8F40EB811C1072B200683055 /* GameScanner.xib */; };
-		83FE966419685F8F00DD8DB9 /* SetupAssistant.xib in Resources */ = {isa = PBXBuildFile; fileRef = 8F40EB841C1072B300683055 /* SetupAssistant.xib */; };
 		86FC923CD58043BBBEC5F717 /* Controller-Preferences.plist in Resources */ = {isa = PBXBuildFile; fileRef = BD51C12166464EADB02A6758 /* Controller-Preferences.plist */; };
 		870320A91F5CCB3200470B55 /* Controller-Preferences-JAP.plist in Resources */ = {isa = PBXBuildFile; fileRef = 870320A81F5CCB3200470B55 /* Controller-Preferences-JAP.plist */; };
 		870634801C27D267007FAA2F /* OEVectrexSystemController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8706347F1C27D267007FAA2F /* OEVectrexSystemController.swift */; };
@@ -431,7 +425,6 @@
 		8F94B44D25566FE00058AA94 /* NSShadow+OEAdditions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F94B44C25566FE00058AA94 /* NSShadow+OEAdditions.swift */; };
 		8F94DEC1250EC701003A1F33 /* ThumbnailProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F94DEC0250EC701003A1F33 /* ThumbnailProvider.swift */; };
 		8F94DED4250ED838003A1F33 /* PreviewViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F94DED3250ED838003A1F33 /* PreviewViewController.swift */; };
-		8F957B4225227175008A9BC9 /* GlossButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F957B4125227175008A9BC9 /* GlossButton.swift */; };
 		8F99F816256BF358007B83E1 /* SidebarController.xib in Resources */ = {isa = PBXBuildFile; fileRef = 8F99F815256BF358007B83E1 /* SidebarController.xib */; };
 		8FA87C5A2725F25500B65986 /* SQLiteDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 836BC9561853815A00B6AF26 /* SQLiteDatabase.swift */; };
 		8FAD320225B31FB100323020 /* URL+OEAdditions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FAD320125B31FB000323020 /* URL+OEAdditions.swift */; };
@@ -447,7 +440,6 @@
 		8FD905771AA2927100FA7662 /* PrefControlsController.xib in Resources */ = {isa = PBXBuildFile; fileRef = 8F40EB791C1072B100683055 /* PrefControlsController.xib */; };
 		8FDCCAD8270632AC00CBF2E3 /* OEGridViewFieldEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FDCCAD7270632AC00CBF2E3 /* OEGridViewFieldEditor.swift */; };
 		8FDCCADA27063FDE00CBF2E3 /* GameCollectionViewItemIndicationLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FDCCAD927063FDE00CBF2E3 /* GameCollectionViewItemIndicationLayer.swift */; };
-		8FDCE3972520022700277BFA /* GlossCheckboxCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FDCE3962520022700277BFA /* GlossCheckboxCell.swift */; };
 		8FE1BF1E2586C64200A2818A /* OELibraryDatabase+Moving.m in Sources */ = {isa = PBXBuildFile; fileRef = 8FE1BF1D2586C64200A2818A /* OELibraryDatabase+Moving.m */; };
 		8FE5DC08270DC0AB00878DFF /* OEDBCollectionFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FE5DC07270DC0AB00878DFF /* OEDBCollectionFolder.swift */; };
 		8FE5DC0A270DC0B800878DFF /* OEDBSmartCollection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FE5DC09270DC0B800878DFF /* OEDBSmartCollection.swift */; };
@@ -656,7 +648,6 @@
 		C6AF285A164E473C00681A06 /* Keyboard-Mappings.plist in Resources */ = {isa = PBXBuildFile; fileRef = C6AF2859164E473C00681A06 /* Keyboard-Mappings.plist */; };
 		C6B947C01364EE6C00A425F0 /* OEGBSystemResponder.m in Sources */ = {isa = PBXBuildFile; fileRef = C6B947BB1364EE6C00A425F0 /* OEGBSystemResponder.m */; };
 		C6B948101365096800A425F0 /* OEGenesisSystemResponder.m in Sources */ = {isa = PBXBuildFile; fileRef = C6B9480B1365096800A425F0 /* OEGenesisSystemResponder.m */; };
-		C6C3734316BE7BAF003E57AE /* OE Startup.qtz in Resources */ = {isa = PBXBuildFile; fileRef = 1B32151114DDD06500C5B50A /* OE Startup.qtz */; };
 		C6D120C517112E1300E868A8 /* OpenEmuBase.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C6D120C317112E1300E868A8 /* OpenEmuBase.framework */; };
 		C6D120C617112E1300E868A8 /* OpenEmuSystem.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C6D120C417112E1300E868A8 /* OpenEmuSystem.framework */; };
 		C6D120C717112E3800E868A8 /* OpenEmuBase.framework in Copy Frameworks to App Frameworks */ = {isa = PBXBuildFile; fileRef = C6D120C317112E1300E868A8 /* OpenEmuBase.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -1262,11 +1253,7 @@
 		14CB5DA816FE1F8300342817 /* OEAudioDeviceManager.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = OEAudioDeviceManager.h; sourceTree = "<group>"; };
 		14CB5DA916FE1F8300342817 /* OEAudioDeviceManager.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = OEAudioDeviceManager.m; sourceTree = "<group>"; };
 		14F6A925168180CF0071386D /* GameWindowController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GameWindowController.swift; sourceTree = "<group>"; };
-		1B32151114DDD06500C5B50A /* OE Startup.qtz */ = {isa = PBXFileReference; lastKnownFileType = "video.quartz-composer"; name = "OE Startup.qtz"; path = "Setup Assistant Resources/OE Startup.qtz"; sourceTree = "<group>"; };
-		1B32151214DDD06500C5B50A /* OpenEmu.dae */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = OpenEmu.dae; path = "Setup Assistant Resources/OpenEmu.dae"; sourceTree = "<group>"; };
-		1B32151314DDD06500C5B50A /* OpenEmuText.dae */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = OpenEmuText.dae; path = "Setup Assistant Resources/OpenEmuText.dae"; sourceTree = "<group>"; };
 		1B47F104142F01E700EBC55B /* SetupAssistant.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SetupAssistant.swift; sourceTree = "<group>"; };
-		1B6DA4A814DDE6A40067F7F6 /* SetupAssistantQCOpenGLLayer.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SetupAssistantQCOpenGLLayer.swift; sourceTree = "<group>"; };
 		1BEF2A9411682A530090F72B /* OpenEmuHelperApp */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = OpenEmuHelperApp; sourceTree = BUILT_PRODUCTS_DIR; };
 		1E2F3DB910DEAB4C0019AA84 /* OEVersionMigrationController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = OEVersionMigrationController.h; sourceTree = "<group>"; };
 		1E2F3DBA10DEAB4C0019AA84 /* OEVersionMigrationController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = OEVersionMigrationController.m; sourceTree = "<group>"; };
@@ -1497,11 +1484,9 @@
 		839A38ED196AAFD7001A119A /* de */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		839A38EE196AAFD7001A119A /* de */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; xcLanguageSpecificationIdentifier = xcode.lang.simpleColoring; };
 		83A8CD8D1709E1EE00F5D145 /* OEDatabase 0.5.xcdatamodel */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcdatamodel; path = "OEDatabase 0.5.xcdatamodel"; sourceTree = "<group>"; };
-		83AAC32814581699005ADD16 /* SetupAssistantBackgroundView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SetupAssistantBackgroundView.swift; sourceTree = "<group>"; };
 		83AB259817A6A432009C80BC /* ControlsSectionTitleView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ControlsSectionTitleView.swift; sourceTree = "<group>"; };
 		83B04E3E1968610F00CB985E /* en */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		83B04E401968610F00CB985E /* en */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; xcLanguageSpecificationIdentifier = xcode.lang.simpleColoring; };
-		83BABBED1458978B0097F6B2 /* SetupAssistantTableView.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SetupAssistantTableView.swift; sourceTree = "<group>"; };
 		83BC345D1516455F00F05A2B /* OEAlert+Additions.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "OEAlert+Additions.swift"; sourceTree = "<group>"; };
 		83C68ECF14483579000F720A /* OEAlert.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = OEAlert.h; sourceTree = "<group>"; };
 		83C68ED014483579000F720A /* OEAlert.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = OEAlert.swift; sourceTree = "<group>"; };
@@ -1591,7 +1576,6 @@
 		8F40EB7C1C1072B100683055 /* PrefLibraryController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = PrefLibraryController.xib; sourceTree = "<group>"; };
 		8F40EB7D1C1072B100683055 /* OECollectionViewController.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = OECollectionViewController.xib; sourceTree = "<group>"; };
 		8F40EB811C1072B200683055 /* GameScanner.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = GameScanner.xib; sourceTree = "<group>"; };
-		8F40EB841C1072B300683055 /* SetupAssistant.xib */ = {isa = PBXFileReference; lastKnownFileType = file.xib; path = SetupAssistant.xib; sourceTree = "<group>"; };
 		8F4198AF25B68B7500A7F0BE /* OELibraryDatabase+Maintenance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "OELibraryDatabase+Maintenance.swift"; sourceTree = "<group>"; };
 		8F419A0225B6C7AE00A7F0BE /* OEAppearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OEAppearance.swift; sourceTree = "<group>"; };
 		8F49E2592A1A9A6500365A9B /* ImportFailureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportFailureTests.swift; sourceTree = "<group>"; };
@@ -1633,7 +1617,6 @@
 		8F94DED3250ED838003A1F33 /* PreviewViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewViewController.swift; sourceTree = "<group>"; };
 		8F94DED8250ED838003A1F33 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		8F94DED9250ED838003A1F33 /* OpenEmuQLPreview.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OpenEmuQLPreview.entitlements; sourceTree = "<group>"; };
-		8F957B4125227175008A9BC9 /* GlossButton.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GlossButton.swift; sourceTree = "<group>"; };
 		8F99F815256BF358007B83E1 /* SidebarController.xib */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.xib; path = SidebarController.xib; sourceTree = "<group>"; };
 		8FAD320125B31FB000323020 /* URL+OEAdditions.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "URL+OEAdditions.swift"; sourceTree = "<group>"; };
 		8FAF069A251FB02700EDB247 /* HoverButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoverButton.swift; sourceTree = "<group>"; };
@@ -1667,7 +1650,6 @@
 		8FD78308243A8ADC00861B7A /* de */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Debug.strings; sourceTree = "<group>"; };
 		8FDCCAD7270632AC00CBF2E3 /* OEGridViewFieldEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OEGridViewFieldEditor.swift; sourceTree = "<group>"; };
 		8FDCCAD927063FDE00CBF2E3 /* GameCollectionViewItemIndicationLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameCollectionViewItemIndicationLayer.swift; sourceTree = "<group>"; };
-		8FDCE3962520022700277BFA /* GlossCheckboxCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlossCheckboxCell.swift; sourceTree = "<group>"; };
 		8FE1BF1D2586C64200A2818A /* OELibraryDatabase+Moving.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = "OELibraryDatabase+Moving.m"; sourceTree = "<group>"; };
 		8FE5DC07270DC0AB00878DFF /* OEDBCollectionFolder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OEDBCollectionFolder.swift; sourceTree = "<group>"; };
 		8FE5DC09270DC0B800878DFF /* OEDBSmartCollection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OEDBSmartCollection.swift; sourceTree = "<group>"; };
@@ -2790,24 +2772,6 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
-		1B32150F14DDD03200C5B50A /* Setup Assistant Animation Resources */ = {
-			isa = PBXGroup;
-			children = (
-				1B32151114DDD06500C5B50A /* OE Startup.qtz */,
-				1B32151214DDD06500C5B50A /* OpenEmu.dae */,
-				1B32151314DDD06500C5B50A /* OpenEmuText.dae */,
-			);
-			name = "Setup Assistant Animation Resources";
-			sourceTree = "<group>";
-		};
-		1B71CAB714DF77CE00513A46 /* Helper Classes */ = {
-			isa = PBXGroup;
-			children = (
-				1B6DA4A814DDE6A40067F7F6 /* SetupAssistantQCOpenGLLayer.swift */,
-			);
-			name = "Helper Classes";
-			sourceTree = "<group>";
-		};
 		1BEF2A621168265D0090F72B /* Helper App (Remote Layer) */ = {
 			isa = PBXGroup;
 			children = (
@@ -2962,7 +2926,6 @@
 			isa = PBXGroup;
 			children = (
 				05E4400A22991527009E6D27 /* Shaders */,
-				1B32150F14DDD03200C5B50A /* Setup Assistant Animation Resources */,
 				C68A54E41516AD3C001053F2 /* OEDatabase.xcdatamodeld */,
 				1BEF34741168F8640090F72B /* PLists */,
 				556CEBEF1BCE173B00F00EAA /* Graphics.xcassets */,
@@ -3281,10 +3244,7 @@
 		832D29461451B0F200BDF950 /* Setup Assistant */ = {
 			isa = PBXGroup;
 			children = (
-				1B71CAB714DF77CE00513A46 /* Helper Classes */,
-				83AAC32514581469005ADD16 /* Controls */,
 				1B47F104142F01E700EBC55B /* SetupAssistant.swift */,
-				8F40EB841C1072B300683055 /* SetupAssistant.xib */,
 				F05000000000000000000002 /* NetplayCompatibility.json */,
 			);
 			name = "Setup Assistant";
@@ -3372,17 +3332,6 @@
 				83CB0C791A3F000700409FB2 /* BlankSlateSpinnerView.swift */,
 			);
 			name = "Blank Slate View";
-			sourceTree = "<group>";
-		};
-		83AAC32514581469005ADD16 /* Controls */ = {
-			isa = PBXGroup;
-			children = (
-				8F957B4125227175008A9BC9 /* GlossButton.swift */,
-				8FDCE3962520022700277BFA /* GlossCheckboxCell.swift */,
-				83AAC32814581699005ADD16 /* SetupAssistantBackgroundView.swift */,
-				83BABBED1458978B0097F6B2 /* SetupAssistantTableView.swift */,
-			);
-			name = Controls;
 			sourceTree = "<group>";
 		};
 		83B6E444143E1BBD00BCDB7A /* Utilities */ = {
@@ -5776,10 +5725,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				05E4400B22991527009E6D27 /* Shaders in Resources */,
-				C6C3734316BE7BAF003E57AE /* OE Startup.qtz in Resources */,
 				8FBAE60C254BA0D300446C3B /* OEControls.strings in Resources */,
-				1B32151514DDD49E00C5B50A /* OpenEmu.dae in Resources */,
-				1B32151614DDD49E00C5B50A /* OpenEmuText.dae in Resources */,
 				1BFC26D0116C1CA300B95689 /* OpenEmuHelperApp in Resources */,
 				8F5074741C10BCEC00F52B83 /* LibraryGamesViewController.xib in Resources */,
 				82DD29DB12369F1100B58A8F /* KeyboardUsages.plist in Resources */,
@@ -5805,7 +5751,6 @@
 				010EDCA31CE628490020417C /* LibraryController.xib in Resources */,
 				83FE964A196859F800DD8DB9 /* PrefLibraryController.xib in Resources */,
 				8FD905771AA2927100FA7662 /* PrefControlsController.xib in Resources */,
-				83FE966419685F8F00DD8DB9 /* SetupAssistant.xib in Resources */,
 				F05000000000000000000001 /* NetplayCompatibility.json in Resources */,
 				83C748CC196DF34D0090BC91 /* HomebrewViewController.xib in Resources */,
 				556CEBF01BCE173B00F00EAA /* Graphics.xcassets in Resources */,
@@ -6498,7 +6443,6 @@
 				8F80217E24F45E6F00DC82E3 /* ControlsPopUpButtonCell.swift in Sources */,
 				5A9606DC1C0A84BC0089B494 /* LibraryToolbar.swift in Sources */,
 				8FEA676C270252860034CFCE /* SetupAssistant.swift in Sources */,
-				8FDCE3972520022700277BFA /* GlossCheckboxCell.swift in Sources */,
 				052EA5BC2357941100DEC2A3 /* NSBitmapImageRep+OEAdditions.swift in Sources */,
 				5A3DB1691D8C93C3009445EC /* PreferencesControlsBox.swift in Sources */,
 				5A9606EA1C0BD2BD0089B494 /* Logging.swift in Sources */,
@@ -6538,8 +6482,6 @@
 				832D29401451A68700BDF950 /* MainWindowController.swift in Sources */,
 				8F8BD0EA26D3473400B70BF0 /* PrefControlsController.swift in Sources */,
 				8301557B1456BF7A0093D681 /* GameViewController.swift in Sources */,
-				83AAC32914581699005ADD16 /* SetupAssistantBackgroundView.swift in Sources */,
-				83BABBEE1458978B0097F6B2 /* SetupAssistantTableView.swift in Sources */,
 				8F4A69732547F84500DFE092 /* GameControlsBarView.swift in Sources */,
 				8FB8A29526E296BD00F2B626 /* SidebarItem.swift in Sources */,
 				8F3062DB251A897F00BDFF1F /* OESearchField.swift in Sources */,
@@ -6554,7 +6496,6 @@
 				83F7DBAF18C0E2470029199C /* OEFileManager.m in Sources */,
 				EF2FDBEB14CFFE06002A64F2 /* ControlsKeyButton.swift in Sources */,
 				EF2FDBED14CFFE1B002A64F2 /* ControlsKeySeparatorView.swift in Sources */,
-				1B6DA4A914DDE6A40067F7F6 /* SetupAssistantQCOpenGLLayer.swift in Sources */,
 				83F4DE1314DFF9C200A82E36 /* InputLimitFormatter.swift in Sources */,
 				0559044F23C0E4C9007C46FA /* ArrayController.swift in Sources */,
 				5A2CE89A206EA61B00790F89 /* NSArray+OEAdditions.swift in Sources */,
@@ -6634,7 +6575,6 @@
 				5A6E80A71DCA6B210022F2AE /* OEGameCollectionViewController+TouchBar.swift in Sources */,
 				OE0001AA0001AA0001AA0001 /* OEGameCollectionViewController+CoreMenu.swift in Sources */,
 				14F6A926168180D00071386D /* GameWindowController.swift in Sources */,
-				8F957B4225227175008A9BC9 /* GlossButton.swift in Sources */,
 				0519A89F25AA4CD800D71C21 /* ShaderControl.swift in Sources */,
 				0544B6AF23D1780C00F63D61 /* GameTableView.swift in Sources */,
 				8FAF08D8251FB65D00EDB247 /* HoverButton.swift in Sources */,
@@ -8616,8 +8556,8 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				NX_APP_VERSION = 0.1.9-tv-netplay-test.10;
-				NX_APP_BUILD = 137;
+				NX_APP_VERSION = 0.9-preview.146;
+				NX_APP_BUILD = 146;
 				MARKETING_VERSION = "$(NX_APP_VERSION)";
 				PRODUCT_BUNDLE_IDENTIFIER = net.azimuthsystems.OpenEmuNX.debug;
 				PRODUCT_NAME = OpenEmu;
@@ -8663,8 +8603,8 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 12.0;
-				NX_APP_VERSION = 0.9;
-				NX_APP_BUILD = 138;
+				NX_APP_VERSION = 0.9.1;
+				NX_APP_BUILD = 147;
 				MARKETING_VERSION = "$(NX_APP_VERSION)";
 				PRODUCT_BUNDLE_IDENTIFIER = net.azimuthsystems.OpenEmuNX;
 				PRODUCT_NAME = OpenEmu;

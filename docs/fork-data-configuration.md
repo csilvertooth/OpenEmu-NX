@@ -12,36 +12,43 @@ accessors are shared by the app, plugin loader, core support directories,
 controller bindings, and nested helpers. Helpers locate the containing host
 app's configuration rather than using a helper-specific folder or preference
 domain. Standalone SDK clients without this configuration retain upstream's
-OpenEmu fallback. Shader caches use the configured name under the macOS cache
-folder; temporary downloads and system logs remain OS-managed.
+OpenEmu fallback. Shader caches live under `Caches/Shaders` inside the data folder.
+App network requests use ephemeral sessions. macOS and frameworks can still
+create caches, preferences, temporary files and logs outside the folder.
 
-`OELegacyApplicationSupportFolder` and `OELegacyPreferencesDomain` configure
-optional first-launch import. Remove these keys when a fork should start clean.
-They currently import from `OpenEmu` and `org.openemu.OpenEmu`. Migration:
+## Starting over
 
-- Refuses to copy while a legacy host app is running.
-- Copies missing top-level data entries using a temporary copy followed by a
-  rename. Never deletes the original folder or overwrites populated NX entries.
-  Empty pre-created destination folders can be replaced only while still empty;
-  missing multiplayer-session files merge without replacing existing saves.
-- Preserves custom external game-library paths. Paths into the copied default
-  data folder are retargeted to the new folder.
-- Marks completed data copying separately from each build's preferences import,
-  so a retry does not overwrite data already copied.
-- Leaves hidden, bundle-bound credential stores in the original folder. Some
-  third-party services may require sign-in again under the new app identity.
-- Leaves migrated old data in place for recovery. The user may remove that old
-  copy after checking the new installation.
+Quit all builds, move `~/Library/Application Support/OpenEmu-NX` aside, and
+reopen the app. Keep the original folder to preserve games and saves. External
+libraries are left alone. The app never automatically copies another app’s
+library or preferences. The legacy path is used only to resolve existing
+records for files already in the NX library.
 
-macOS keeps the live preference domain in its normal Preferences location.
-The app also maintains a mode-0600 `Preferences.plist` (or
-`Preferences-Debug.plist`) backup in its data folder. This snapshot omits
-credential-like keys, is not read as an authoritative settings file, and cannot
-silently restore settings a user deliberately reset. Credentials remain in
-separate protected storage. Changing the app identity can require granting
-macOS Input Monitoring or other permissions again.
+A folder ID connects the live macOS preferences to this folder. On a change
+of folder the app restores its private `Preferences.plist` or
+`Preferences-Debug.plist` snapshot, or starts fresh without a snapshot.
+Credentials are excluded from the snapshot. A clean start skips old credential
+and device list imports. Keychain items and macOS privacy grants remain intact.
+To restore a backup, quit all builds and swap the original folder back in.
 
-To check migration without touching real user data, run
-`Scripts/check-nx-data-migration.sh`. It extracts the actual filesystem helper
-from the application source and runs temporary-directory fixtures. A build and
-nested-helper configuration check are separate validations.
+Run `Scripts/check-nx-data-migration.sh` for isolated reset and recovery checks.
+
+## Reviewing files from older installations
+
+On launch, OpenEmu-NX offers to review recognized data in the previous
+Application Support folder before it opens the database. Choose **Keep
+Separate** to leave it alone. To review it again, use **Settings → Library →
+Review Older Data**, then quit and reopen. Quit other builds first.
+
+**Copy and Verify** keeps a full copy under **OpenEmu-NX/Recovered Data**
+and restores missing saves, screenshots, controller bindings and BIOS files.
+Allow room for the recovery copy and the restored files. Old core plugins
+stay inactive. Install current cores in Settings. Existing files win conflicts.
+An empty default Game Library receives the entire older library, including
+ROMs. When a library already exists, hold Option at launch and choose the
+recovered Game Library to open it separately. External libraries stay in place.
+
+Keep the original until you have checked your games and saves. The optional
+**Move Original to Trash** action checks the copy again and affects the
+entire previous folder, including any files used by a separate installation.
+It does not empty Trash, delete external files or remove Keychain entries.

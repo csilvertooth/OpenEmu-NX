@@ -468,7 +468,7 @@ final class OELibraryDatabase: NSObject {
             } else if let absoluteURL = URL(string: urlString) {
                 if databaseFolderURL.isSubpath(of: URL.oeApplicationSupportDirectory),
                    let legacyRoot = NXDataMigration.legacyRoot,
-                   let relocated = NXDataMigrationFiles.relocatedURL(absoluteURL, from: legacyRoot, to: URL.oeApplicationSupportDirectory),
+                   let relocated = NXDataMigrationFiles.relocatedURL(absoluteURL, from: legacyRoot, to: NXPreviousData.dataRoot(for: databaseFolderURL, in: URL.oeApplicationSupportDirectory)),
                    (try? relocated.checkResourceIsReachable()) == true {
                     setRomsFolderURL(relocated)
                     return relocated
@@ -547,6 +547,10 @@ final class OELibraryDatabase: NSObject {
     }
     
     var stateFolderURL: URL {
+        let root = URL.oeApplicationSupportDirectory
+        let recovered = NXPreviousData.dataRoot(for: databaseFolderURL, in: root)
+        if recovered != root { return recovered.appendingPathComponent("Save States", isDirectory: true) }
+
         if let urlString = UserDefaults.standard.string(forKey: Self.saveStateFolderURLKey),
            let url = URL(string: urlString)
         {
@@ -587,6 +591,10 @@ final class OELibraryDatabase: NSObject {
     }
     
     var screenshotFolderURL: URL {
+        let root = URL.oeApplicationSupportDirectory
+        let recovered = NXPreviousData.dataRoot(for: databaseFolderURL, in: root)
+        if recovered != root { return recovered.appendingPathComponent("Screenshots", isDirectory: true) }
+
         if let urlString = UserDefaults.standard.string(forKey: Self.screenshotFolderURLKey),
            let url = URL(string: urlString)
         {

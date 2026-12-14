@@ -139,13 +139,20 @@ static void CheckImGuiResult(VkResult err)
 }
 #endif
 
+#ifdef NX_MOLTENVK
+// Force a link-time reference to the static iOS library. No dynamic loader.
+extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance, const char *);
+#endif
+
 bool VulkanContext::InitInstance(const char** extensions, uint32_t extensions_count)
 {
 	try
 	{
 #if VULKAN_HPP_DISPATCH_LOADER_DYNAMIC == 1
 		PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = nullptr;
-#if defined(__ANDROID__) && HOST_CPU == CPU_ARM64
+#ifdef NX_MOLTENVK
+		vkGetInstanceProcAddr = ::vkGetInstanceProcAddr;
+#elif defined(__ANDROID__) && HOST_CPU == CPU_ARM64
 		vkGetInstanceProcAddr = loadVulkanDriver();
 #else
 		static vk::DynamicLoader dl;
@@ -848,6 +855,8 @@ bool VulkanContext::init()
     extern void CreateMainWindow();
     CreateMainWindow();
 	extensions.push_back(VK_KHR_WIN32_SURFACE_EXTENSION_NAME);
+#elif defined(NX_MOLTENVK) && defined(TARGET_MAC)
+	extensions.push_back(VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME);
 #elif defined(VK_USE_PLATFORM_METAL_EXT)
 	extensions.push_back(VK_EXT_METAL_SURFACE_EXTENSION_NAME);
 #elif defined(VK_USE_PLATFORM_XLIB_KHR)
@@ -886,6 +895,8 @@ bool VulkanContext::init()
 #elif defined(VK_USE_PLATFORM_ANDROID_KHR)
 	vk::AndroidSurfaceCreateInfoKHR createInfo(vk::AndroidSurfaceCreateFlagsKHR(), (struct ANativeWindow*)window);
 	surface = instance->createAndroidSurfaceKHRUnique(createInfo);
+#elif defined(NX_MOLTENVK) && defined(TARGET_MAC)
+	surface = instance->createHeadlessSurfaceEXTUnique(vk::HeadlessSurfaceCreateInfoEXT{});
 #elif defined(VK_USE_PLATFORM_METAL_EXT)
 	vk::MetalSurfaceCreateInfoEXT createInfo(vk::MetalSurfaceCreateFlagsEXT(), window);
 	surface = instance->createMetalSurfaceEXTUnique(createInfo);
@@ -967,6 +978,24 @@ void VulkanContext::EndFrame(vk::CommandBuffer overlayCmdBuffer)
 	rendering = false;
 	renderDone = true;
 }
+
+#if defined(NX_MOLTENVK) && defined(TARGET_MAC)
+// OpenEmu composites the completed frame on a separate Metal queue. Borrow
+// its source only between the final Vulkan submission and presentation.
+void *VulkanContext::completedMetalTexture()
+{
+	if (!renderDone)
+		return nullptr;
+	if (device->waitForFences(*drawFences[currentImage], true, UINT64_MAX) != vk::Result::eSuccess)
+		throw FlycastException("Dreamcast frame fence failed");
+	VkExportMetalTextureInfoEXT texture{VK_STRUCTURE_TYPE_EXPORT_METAL_TEXTURE_INFO_EXT};
+	texture.image = device->getSwapchainImagesKHR(*swapChain).at(currentImage);
+	texture.plane = VK_IMAGE_ASPECT_COLOR_BIT;
+	VkExportMetalObjectsInfoEXT info{VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECTS_INFO_EXT, &texture};
+	VULKAN_HPP_DEFAULT_DISPATCHER.vkExportMetalObjectsEXT(*device, &info);
+	return texture.mtlTexture;
+}
+#endif
 
 void VulkanContext::Present() noexcept
 {

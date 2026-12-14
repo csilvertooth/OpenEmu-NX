@@ -110,6 +110,9 @@ public:
 	void NewFrame();
 	void BeginRenderPass();
 	void EndFrame(vk::CommandBuffer cmdBuffer = vk::CommandBuffer());
+#if defined(NX_MOLTENVK) && defined(TARGET_MAC)
+	void *completedMetalTexture();
+#endif
 	void Present() noexcept;
 	void PresentFrame(vk::Image image, vk::ImageView imageView, const vk::Extent2D& extent, float aspectRatio) noexcept;
 	void PresentLastFrame();

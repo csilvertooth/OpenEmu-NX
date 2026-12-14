@@ -80,7 +80,7 @@ public actor CheatWorksAuthClient {
     public init(configuration: CheatWorksConfiguration,
                 storage: (any CheatWorksStorage)? = nil,
                 deviceIdentity: (any CheatWorksDeviceIdentity)? = nil,
-                urlSession: URLSession = .shared) {
+                urlSession: URLSession = URLSession(configuration: .ephemeral)) {
         self.configuration = configuration
         self.storage = storage ?? CheatWorksFileStorage()
         self.deviceIdentity = deviceIdentity ?? CheatWorksHardwareDeviceIdentity(prefix: configuration.externalIDPrefix)

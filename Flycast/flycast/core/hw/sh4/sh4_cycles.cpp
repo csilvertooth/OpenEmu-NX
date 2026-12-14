@@ -19,11 +19,9 @@
 #include "sh4_cycles.h"
 #include "modules/mmu.h"
 
-int Sh4Cycles::countCycles(u16 op)
-{
-	sh4_opcodelistentry *opcode = OpDesc[op];
-	int cycles = 0;
 #ifndef STRICT_MODE
+static bool memoryOpcode(const sh4_opcodelistentry& opcode)
+{
 	static const bool isMemOp[45] {
 		false,
 		false,
@@ -62,7 +60,17 @@ int Sh4Cycles::countCycles(u16 op)
 		false,
 		true,	// mac.wl @Rm+,@Rn+
 	};
-	if (isMemOp[opcode->ex_type])
+	return isMemOp[opcode.ex_type];
+}
+#endif
+
+
+int Sh4Cycles::countCycles(u16 op)
+{
+	sh4_opcodelistentry *opcode = OpDesc[op];
+	int cycles = 0;
+#ifndef STRICT_MODE
+	if (memoryOpcode(*opcode))
 	{
 		if (++memOps < 4)
 			cycles = mmu_enabled() ? 5 : 2;

@@ -127,7 +127,7 @@ final class OEAchievementBannerView: NSView {
             .withSymbolConfiguration(iconConfig)
         if let url = URL(string: badgeURL), !badgeURL.isEmpty {
             currentBadgeURL = url
-            imageTask = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            imageTask = URLSession.nxSession.dataTask(with: url) { [weak self] data, _, _ in
                 guard let data, let image = NSImage(data: data) else { return }
                 DispatchQueue.main.async {
                     guard self?.currentBadgeURL == url else { return }
@@ -229,7 +229,7 @@ final class OERetroAchievementsEventToastView: NSVisualEffectView {
         imageView.contentTintColor = .systemYellow
         if let badgeURL, let url = URL(string: badgeURL), !badgeURL.isEmpty {
             currentBadgeURL = url
-            imageTask = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            imageTask = URLSession.nxSession.dataTask(with: url) { [weak self] data, _, _ in
                 guard let data, let image = NSImage(data: data) else { return }
                 DispatchQueue.main.async {
                     guard self?.currentBadgeURL == url else { return }

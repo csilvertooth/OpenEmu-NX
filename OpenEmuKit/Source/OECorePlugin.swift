@@ -28,6 +28,24 @@ internal import os.log
 
 public class OECorePlugin: OEPlugin {
     
+    // These NX builds carry local save and renderer changes. The generic
+    // catalog can advertise a numerically newer upstream build without them.
+    static let appCoreURLs: [String: URL] = {
+        guard let folder = Bundle.main.builtInPlugInsURL?.appendingPathComponent("Cores") else { return [:] }
+        var urls = [String: URL]()
+        for name in ["Flycast", "SNES9x"] {
+            let url = folder.appendingPathComponent(name + ".oecoreplugin")
+            let identifier = "org.openemu." + name.lowercased()
+            guard Bundle(url: url)?.bundleIdentifier?.lowercased() == identifier else { continue }
+            urls[identifier] = url
+        }
+        return urls
+    }()
+
+    public static func updatesWithApp(_ identifier: String) -> Bool {
+        appCoreURLs[identifier.lowercased()] != nil
+    }
+
     override public class var pluginExtension: String {
         "oecoreplugin"
     }

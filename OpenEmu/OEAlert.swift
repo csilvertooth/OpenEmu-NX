@@ -308,6 +308,10 @@ final class OEAlert: NSObject {
         }
     }
     
+    var choiceButton: NSPopUpButton? {
+        didSet { needsRebuild = true }
+    }
+
     // MARK: - Progress Bar
     
     var showsProgressbar: Bool = false {
@@ -600,7 +604,7 @@ final class OEAlert: NSObject {
     
     // MARK: - Private Methods
     
-    private func layoutWindowIfNeeded() {
+    func layoutWindowIfNeeded() {
         if needsRebuild {
             layoutWindow()
             createTouchBar()
@@ -637,6 +641,16 @@ final class OEAlert: NSObject {
         }
         if !informativeText.isEmpty {
             lastAnchor = layoutMessageUnderAnchor(lastAnchor, leading: effectiveLeadingAnchor)
+        }
+        if let choiceButton {
+            choiceButton.translatesAutoresizingMaskIntoConstraints = false
+            contentView.addSubview(choiceButton)
+            NSLayoutConstraint.activate([
+                choiceButton.topAnchor.constraint(equalTo: lastAnchor, constant: ButtonTopSpacing),
+                choiceButton.leadingAnchor.constraint(equalTo: effectiveLeadingAnchor, constant: LeadingInset),
+                contentView.trailingAnchor.constraint(equalTo: choiceButton.trailingAnchor, constant: TrailingInset),
+            ])
+            lastAnchor = choiceButton.bottomAnchor
         }
         if showsProgressbar {
             lastAnchor = layoutProgressBarUnderAnchor(lastAnchor, leading: effectiveLeadingAnchor)
@@ -823,7 +837,7 @@ final class OEAlert: NSObject {
         let buttonStackView = NSStackView()
         buttonStackView.orientation = .horizontal
         buttonStackView.translatesAutoresizingMaskIntoConstraints = false
-        buttonStackView.alignment = .lastBaseline
+        buttonStackView.alignment = .centerY
         buttonStackView.spacing = InterButtonSpacing
         contentView.addSubview(buttonStackView)
         NSLayoutConstraint.activate([

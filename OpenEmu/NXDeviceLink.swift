@@ -500,7 +500,7 @@ enum NXPairing {
     }
 }
 
-// A bounded, streamed Sega CD media bundle. Cue tracks stay together and are
+// A bounded, streamed disc media bundle. CUE and GDI tracks stay together and are
 // verified individually; no filesystem paths from a peer escape this directory.
 enum NXDiscBundle {
     static let maximum=2*1024*1024*1024
@@ -528,9 +528,28 @@ enum NXDiscBundle {
         }
         guard !files.isEmpty,files.count<=99 else{throw NXDeviceLink.error("The CUE sheet needs between 1 and 99 track files.")};return files
     }
+    private static func gdiFiles(_ data:Data)throws->[String] {
+        let invalid = NXDeviceLink.error("Invalid Dreamcast GDI track list. Keep BIN and RAW tracks beside the GDI.")
+        guard data.count < 16384, let text = String(data:data,encoding:.utf8) else {throw invalid}
+        let rows = text.components(separatedBy:.newlines).map{$0.trimmingCharacters(in:.whitespaces)}.filter{!$0.isEmpty}
+        guard let first = rows.first, let count = Int(first), (3...99).contains(count),
+              first == String(count), rows.count == count+1 else {throw invalid}
+        let pattern = try NSRegularExpression(pattern:#"^([0-9]+)[ \t]+([0-9]+)[ \t]+[04][ \t]+(?:2048|2352)[ \t]+("[^"]+"|[^"\s]+)[ \t]+([0-9]+)$"#)
+        var names = [String]()
+        for (i,row) in rows.dropFirst().enumerated() {
+            guard let match = pattern.firstMatch(in:row,range:NSRange(row.startIndex...,in:row)) else {throw invalid}
+            func field(_ n:Int)->String {(row as NSString).substring(with:match.range(at:n))}
+            let name = field(3).trimmingCharacters(in:CharacterSet(charactersIn:"\""))
+            guard Int(field(1)) == i+1, let sector = UInt32(field(2)), sector < 550000,
+                  Int32(field(4)) != nil, safe(name),
+                  ["bin","raw"].contains(URL(fileURLWithPath:name).pathExtension.lowercased()) else {throw invalid}
+            if !names.contains(name) {names.append(name)}
+        }
+        return names
+    }
     private static func validate(_ manifest:Manifest)throws {
         if URL(fileURLWithPath:manifest.entry).pathExtension.lowercased()=="cue",let entry=manifest.files.first(where:{$0.name==manifest.entry}),entry.size>1024*1024{throw NXDeviceLink.error("The CUE sheet is too large.")}
-        guard (1...100).contains(manifest.files.count),safe(manifest.entry),["cue","bin","iso"].contains(URL(fileURLWithPath:manifest.entry).pathExtension.lowercased()),Set(manifest.files.map(\.name)).count==manifest.files.count,manifest.files.contains(where:{$0.name==manifest.entry}),manifest.files.allSatisfy({safe($0.name) && $0.size>0 && $0.size<=maximum && $0.sha256.count==64 && $0.sha256.allSatisfy{"0123456789abcdef".contains($0)}}),manifest.files.reduce(0,{$0+$1.size})<=maximum else{throw NXDeviceLink.error("Invalid or oversized CD media set.")}
+        guard (1...100).contains(manifest.files.count),safe(manifest.entry),["cue","gdi","bin","iso"].contains(URL(fileURLWithPath:manifest.entry).pathExtension.lowercased()),Set(manifest.files.map(\.name)).count==manifest.files.count,manifest.files.contains(where:{$0.name==manifest.entry}),manifest.files.allSatisfy({safe($0.name) && $0.size>0 && $0.size<=maximum && $0.sha256.count==64 && $0.sha256.allSatisfy{"0123456789abcdef".contains($0)}}),manifest.files.reduce(0,{$0+$1.size})<=maximum else{throw NXDeviceLink.error("Invalid or oversized CD media set.")}
     }
     private static func header(_ data:Data)->Data {var size=UInt32(data.count).bigEndian;return magic+withUnsafeBytes(of:&size){Data($0)}+data}
     static func prepare(_ source:URL)throws->Prepared {
@@ -544,10 +563,10 @@ enum NXDiscBundle {
     }
     static func packageHash(_ source:URL,output:FileHandle?=nil)throws->String {
         let ext=source.pathExtension.lowercased()
-        guard ["cue","iso","bin"].contains(ext),safe(source.lastPathComponent) else{throw NXDeviceLink.error("Use an uncompressed CUE with BIN/WAV tracks, or a single ISO/BIN image. CHD is not supported by this TV core yet.")}
+        guard ["cue","gdi","iso","bin"].contains(ext),safe(source.lastPathComponent) else{throw NXDeviceLink.error("Use a GDI with tracks, an uncompressed CUE with BIN/WAV tracks, or a single ISO/BIN image. CHD is not supported by this TV core yet.")}
         let parent=source.deletingLastPathComponent().resolvingSymlinksInPath()
-        if ext=="cue"{guard ((try source.resourceValues(forKeys:[.fileSizeKey])).fileSize ?? Int.max)<=1024*1024 else{throw NXDeviceLink.error("The CUE sheet is too large.")}}
-        let names=[source.lastPathComponent]+(ext=="cue" ? try cueFiles(Data(contentsOf:source)):[])
+        if ext=="cue" || ext=="gdi"{guard ((try source.resourceValues(forKeys:[.fileSizeKey])).fileSize ?? Int.max)<=1024*1024 else{throw NXDeviceLink.error("The CUE sheet is too large.")}}
+        let names=[source.lastPathComponent]+(ext=="cue" ? try cueFiles(Data(contentsOf:source)):ext=="gdi" ? try gdiFiles(Data(contentsOf:source)):[])
         var files=[File]()
         for name in names{
             let url=parent.appendingPathComponent(name),v=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
@@ -598,6 +617,12 @@ enum NXDiscBundle {
         try metadata.write(to:directory.appendingPathComponent(".nxmanifest"),options:.atomic)
     }
     private static func validateReferences(_ manifest:Manifest,in directory:URL)throws {
+        if URL(fileURLWithPath:manifest.entry).pathExtension.lowercased()=="gdi" {
+            guard let entry=manifest.files.first(where:{$0.name==manifest.entry}),entry.size<16384 else{throw NXDeviceLink.error("Invalid GDI size.")}
+            let tracks = try gdiFiles(Data(contentsOf:directory.appendingPathComponent(manifest.entry)))
+            guard Set(tracks + [manifest.entry]) == Set(manifest.files.map(\.name)) else {throw NXDeviceLink.error("GDI tracks do not match the media set.")}
+            return
+        }
         guard URL(fileURLWithPath:manifest.entry).pathExtension.lowercased()=="cue" else{return}
         guard let entry=manifest.files.first(where:{$0.name==manifest.entry}),entry.size<=1024*1024 else{throw NXDeviceLink.error("The CUE sheet is too large.")}
         let refs=try cueFiles(Data(contentsOf:directory.appendingPathComponent(manifest.entry)))

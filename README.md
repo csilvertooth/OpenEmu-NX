@@ -8,7 +8,7 @@
 
 **OpenEmu-NX brings online multiplayer to your Mac game library.** Host a game, share an invite, and pick up the same multiplayer save together next time. Built on [OpenEmu-Silicon](https://github.com/OpenEmu-Silicon/OpenEmu-Silicon) and [OpenEmu](https://github.com/OpenEmu/OpenEmu), NX keeps the native Mac library and adds rollback netplay, a dedicated Metal renderer for online play, and tools for managing ROM hacks.
 
-**[Download OpenEmu-NX 0.9 for Apple Silicon Macs](https://github.com/csilvertooth/OpenEmu-NX/releases/download/v0.9/OpenEmu-NX-0.9.dmg)** (macOS 14 or later).
+**[Download OpenEmu-NX 0.9.1 for Apple Silicon Macs](https://github.com/csilvertooth/OpenEmu-NX/releases/download/v0.9.1/OpenEmu-NX-0.9.1.dmg)** (macOS 14 or later).
 
 **tvOS coming soon.**
 

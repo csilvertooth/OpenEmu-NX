@@ -14,6 +14,20 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "37D11C698E63435D3667B4EA"
+               BuildableName = "Flycast.oecoreplugin"
+               BlueprintName = "Flycast"
+               ReferencedContainer = "container:Flycast/Flycast.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "C6772A251710A4BA00ED580A"
                BuildableName = "OpenEmuBase.framework"
                BlueprintName = "OpenEmuBase"

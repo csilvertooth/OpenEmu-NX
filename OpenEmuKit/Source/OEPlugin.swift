@@ -216,8 +216,17 @@ public class OEPlugin: NSObject {
             #endif
             let pluginsDir = appSupportDir.appendingPathComponent(OEApplicationSupportFolderName(), isDirectory: true)
                                           .appendingPathComponent(Self.pluginFolder, isDirectory: true)
+            // Load the app's qualified builds first. Leave previous copies on
+            // disk for rollback, including plugins with a different filename.
+            let isCore = Self.pluginExtension == OECorePlugin.pluginExtension
+            if isCore {
+                for url in OECorePlugin.appCoreURLs.values {
+                    _ = try? plugin(bundleAtURL: url)
+                }
+            }
             let pluginURLs = try? fm.contentsOfDirectory(at: pluginsDir, includingPropertiesForKeys: [])
             for bundleURL in pluginURLs ?? [] where bundleURL.pathExtension == Self.pluginExtension {
+                if isCore, let id = Bundle(url: bundleURL)?.bundleIdentifier, OECorePlugin.updatesWithApp(id) { continue }
                 _ = try? plugin(bundleAtURL: bundleURL, forceReload: true)
             }
             

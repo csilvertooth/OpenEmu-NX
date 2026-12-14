@@ -86,7 +86,7 @@ final class ScreenScraperClient {
             URLQueryItem(name: "softname",    value: "OpenEmu-Silicon"),
         ]
         guard let url = components.url else { return false }
-        let (_, response) = try await URLSession.shared.data(from: url)
+        let (_, response) = try await URLSession.nxSession.data(from: url)
         guard let http = response as? HTTPURLResponse else { return false }
         let ok = (200..<300).contains(http.statusCode)
         if ok { await MainActor.run { hasVerifiedCredentials = true } }
@@ -310,7 +310,7 @@ final class ScreenScraperClient {
         var fetchResult: Result<ScreenScraperResult?, ScreenScraperFetchError> = .success(nil)
         let semaphore = DispatchSemaphore(value: 0)
 
-        let task = URLSession.shared.dataTask(with: url) { [weak self] data, response, error in
+        let task = URLSession.nxSession.dataTask(with: url) { [weak self] data, response, error in
             defer { semaphore.signal() }
 
             guard let self = self else { return }

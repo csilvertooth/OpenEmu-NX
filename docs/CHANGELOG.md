@@ -1,3 +1,16 @@
+# 0.9.1 (147)
+
+- Choose cores by console during setup. Multiplayer cores are highlighted, and only the consoles you check appear in your library.
+- Import games for a disabled console to enable it or install a compatible core. When several cores are available, choose one for the batch. You can also skip that console.
+- SNES9x and Flycast now update with the app. Setup leaves both unchecked until you select them.
+- Review older files before opening your library or use **Settings → Library → Review Older Data** to schedule a review at next launch. OpenEmu-NX verifies a recovery copy before offering to move the original folder to Trash.
+
+**Upgrading** — Back up your library and saves first. Allow space for the recovery copy and restored files. Existing libraries stay separate. Hold Option at launch to open a recovered Game Library. Keep the original if another app uses it.
+
+Requires an Apple Silicon Mac running macOS 14 or later. Network Play is experimental. Games and BIOS files are not included.
+
+tvOS coming soon.
+
 # 0.1.9 (128)
 
 [Direct Connect](HOSTING.md) adds **Download & Join…** on Mac. A matching local copy is used automatically. Missing games require host permission and player confirmation before transfer.

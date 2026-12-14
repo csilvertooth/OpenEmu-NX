@@ -63,6 +63,8 @@ static bool haveCDROMEEPROM = false;
 
 void EepromInit(void)
 {
+    // A new cartridge can be opened in the same process.
+    haveEEPROM = haveCDROMEEPROM = false;
 	// Handle regular cartridge EEPROM
 	sprintf(eeprom_filename, "%s%08X.eeprom", vjs.EEPROMPath, (unsigned int)jaguarMainROMCRC32);
 	sprintf(cdromEEPROMFilename, "%scdrom.eeprom", vjs.EEPROMPath);

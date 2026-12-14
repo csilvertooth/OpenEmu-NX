@@ -413,7 +413,9 @@ extension PrefCoresController: NSTableViewDelegate {
         // ── Manage installed core ────────────────────────────────────────────
         if let core = active {
             let mgmt: NSMenuItem
-            if core.isDownloading {
+            if OECorePlugin.updatesWithApp(core.bundleIdentifier) {
+                mgmt = disabledItem("Updates with OpenEmu-NX")
+            } else if core.isDownloading {
                 mgmt = disabledItem("Downloading…")
             } else if core.canBeInstalled && core.appcastItem == nil {
                 mgmt = disabledItem(NSLocalizedString("Unavailable", comment: ""))

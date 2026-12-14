@@ -141,10 +141,10 @@ extension NSNotification.Name {
     
     @objc public var shadersCachePath: URL? {
         guard
-            let path = try? FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+            let path = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
         else { return nil }
         
-        return path.appendingPathComponent(userPathName, isDirectory: true).appendingPathComponent("Shaders", isDirectory: true)
+        return path.appendingPathComponent(userPathName, isDirectory: true).appendingPathComponent("Caches/Shaders", isDirectory: true)
     }
     
     // MARK: - Helpers

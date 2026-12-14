@@ -107,6 +107,24 @@ final class OEDBSystem: OEDBItem {
         return allSystems(in: context).map(\.systemIdentifier)
     }
     
+    // Apply the entire wizard selection before notifying observers. Per-row
+    // notifications would repeatedly rebuild the sidebar with partial results.
+    class func applySetupSelection(_ identifiers: Set<String>, in context: NSManagedObjectContext) throws {
+        let systems = allSystems(in: context)
+        let changes = systems.filter { $0.isEnabled != identifiers.contains($0.systemIdentifier) }
+        let previous = changes.map { $0.enabled }
+        for system in changes {
+            system.enabled = NSNumber(value: identifiers.contains(system.systemIdentifier))
+        }
+        do {
+            try context.save()
+        } catch {
+            for (system, value) in zip(changes, previous) { system.enabled = value }
+            throw error
+        }
+        NotificationCenter.default.post(name: .OEDBSystemAvailabilityDidChange, object: nil)
+    }
+
     class func enabledSystems(in context: NSManagedObjectContext) -> [OEDBSystem] {
         let predicate = NSPredicate(format: "enabled = YES")
         let sortDescriptors = [NSSortDescriptor(key: "lastLocalizedName", ascending: true)]
@@ -121,7 +139,7 @@ final class OEDBSystem: OEDBItem {
         }
     }
     
-    class func systems(for file: OEFile, in context: NSManagedObjectContext) -> [OEDBSystem] {
+    class func systems(for file: OEFile, in context: NSManagedObjectContext, includingDisabled: Bool = false) -> [OEDBSystem] {
         
         var theOneAndOnlySystemThatGetsAChanceToHandleTheFile: OESystemPlugin?
         var otherSystemsThatMightBeAbleToHandleTheFile: [OESystemPlugin] = []
@@ -143,7 +161,7 @@ final class OEDBSystem: OEDBItem {
         
         if let sys = theOneAndOnlySystemThatGetsAChanceToHandleTheFile {
             if let system = system(for: sys.systemIdentifier, in: context),
-               system.isEnabled {
+               includingDisabled || system.isEnabled {
                 return [system]
             } else {
                 return []
@@ -152,7 +170,7 @@ final class OEDBSystem: OEDBItem {
             var validSystems: [OEDBSystem] = []
             for sys in otherSystemsThatMightBeAbleToHandleTheFile {
                 if let system = system(for: sys.systemIdentifier, in: context),
-                   system.isEnabled {
+                   includingDisabled || system.isEnabled {
                     validSystems.append(system)
                 }
             }

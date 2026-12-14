@@ -80,7 +80,7 @@ final class ImportOperation: Operation, NSCopying, @unchecked Sendable {
     }
 
     enum ExitStatus {
-        case none, errorResolvable, errorFatal, success
+        case none, errorResolvable, errorFatal, success, skipped
     }
     
     /// Specifies the result of an alternative import operation that is tried before queueing.
@@ -528,8 +528,17 @@ final class ImportOperation: Operation, NSCopying, @unchecked Sendable {
                 if shouldExit { return }
                 
                 performImportStepDetermineSystem()
-                if shouldExit { return }
-                
+            }
+            guard !shouldExit, let identifier = systemIdentifiers.first else { return }
+
+            // Release the child context while the main thread prompts and saves the library.
+            let ready = importer.prepareSystem(identifier, for: self)
+            importer.context?.performAndWait {
+                guard ready, !isCancelled else {
+                    exit(with: .skipped, error: nil)
+                    return
+                }
+
                 if systemIdentifiers.contains("openemu.system.snes"),
                    let bytes = try? NXROMPatch.read(extractedFileURL ?? url) {
                     NXROMHackController.warnAboutSNESHeader(bytes, name: sourceURL.lastPathComponent)
@@ -589,15 +598,24 @@ final class ImportOperation: Operation, NSCopying, @unchecked Sendable {
     
     // MARK: - Importing
     
-    // The CUE importer handles its own tracks. Queueing them again lets the
-    // archive detector mistake raw sectors for a compressed standalone game.
+    // Disc descriptors import their own tracks. Only filter tracks referenced
+    // by a readable descriptor in this batch, preserving standalone ROMs.
     static func importCandidates(in urls: [URL]) -> [URL] {
-        guard urls.contains(where: { $0.pathExtension.lowercased() == "bin" }) else { return urls }
+        guard urls.contains(where: { ["bin", "raw"].contains($0.pathExtension.lowercased()) }) else { return urls }
         var tracks = Set<String>()
-        for url in urls where url.pathExtension.lowercased() == "cue" {
-            guard !url.lastPathComponent.hasPrefix("."),
-                  let sheet = try? OECUESheet(fileURL: url) else { continue }
-            for track in sheet.referencedBinaryFileURLs where track.pathExtension.lowercased() == "bin" {
+        for url in urls where !url.lastPathComponent.hasPrefix(".") {
+            let files: [URL]
+            switch url.pathExtension.lowercased() {
+            case "cue":
+                guard let sheet = try? OECUESheet(fileURL: url) else { continue }
+                files = sheet.referencedBinaryFileURLs
+            case "gdi":
+                guard let disc = try? OEDreamcastGDI(fileURL: url) else { continue }
+                files = disc.referencedBinaryFileURLs
+            default:
+                continue
+            }
+            for track in files where ["bin", "raw"].contains(track.pathExtension.lowercased()) {
                 tracks.insert(track.standardizedFileURL.path)
             }
         }
@@ -643,25 +661,25 @@ final class ImportOperation: Operation, NSCopying, @unchecked Sendable {
     
     private func shouldDisallowArchive(_ archive: XADArchive) -> Bool {
         let context = importer.context!
-        let enabledSystems = OEDBSystem.enabledSystems(in: context)
-        var enabledExtensions: Set<String> = []
+        let systems = OEDBSystem.allSystems(in: context)
+        var systemExtensions: Set<String> = []
         let arcadeSystem = OEDBSystem.system(for: "openemu.system.arcade", in: context)
         let isArcadeEnabled = arcadeSystem?.isEnabled ?? false
         
-        // Get extensions from all enabled systems.
-        for system in enabledSystems {
+        // Reject multi-game archives even when their consoles are disabled.
+        for system in systems {
             // Ignore Arcade file extensions (zip, 7z, chd).
             if system.systemIdentifier == "openemu.system.arcade" {
                 continue
             }
             if let extensions = system.plugin?.supportedTypeExtensions {
-                enabledExtensions.formUnion(extensions)
+                systemExtensions.formUnion(extensions)
             }
         }
         
         // When Arcade is enabled, remove conflicting extensions found in Arcade ROMs.
         if isArcadeEnabled {
-            enabledExtensions.subtract(["bin", "rom", "a26", "a52", "cas", "col", "com", "int", "p00", "prg"])
+            systemExtensions.subtract(["bin", "rom", "a26", "a52", "cas", "col", "com", "int", "p00", "prg"])
         }
         
         // Get extensions from files in archive.
@@ -674,8 +692,8 @@ final class ImportOperation: Operation, NSCopying, @unchecked Sendable {
         }
         
         // Check if extensions in archive are found.
-        enabledExtensions.formIntersection(archiveExtensions)
-        if !enabledExtensions.isEmpty {
+        systemExtensions.formIntersection(archiveExtensions)
+        if !systemExtensions.isEmpty {
             return true
         }
         
@@ -936,7 +954,12 @@ final class ImportOperation: Operation, NSCopying, @unchecked Sendable {
             validSystems = OEDBSystem.allSystems(in: context)
         }
         else {
-            validSystems = OEDBSystem.systems(for: file!, in: context)
+            // Detect the inner ROM before falling back to the ZIP as an Arcade game.
+            // An unknown extracted file does not identify the outer ZIP as Arcade.
+            let unknownArchive = extractedFileURL == nil && archiveFileIndex != NSNotFound
+            let matches = OEDBSystem.systems(for: file!, in: context, includingDisabled: !unknownArchive)
+            let enabled = matches.filter { $0.isEnabled }
+            validSystems = enabled.isEmpty ? matches : enabled
         }
         
         if validSystems.isEmpty {

@@ -484,18 +484,7 @@ extension MainWindowController: NSWindowDelegate {
             guard window.isVisible, window.attachedSheet == nil, self.gameDocument == nil else { self.showingNXReleaseNotes = false; return }
             let alert = NSAlert()
             alert.messageText = "What’s New in OpenEmu-NX \(version)"
-            let content = NSTextField(wrappingLabelWithString: """
-            A new library experience
-            Prominent game artwork, game details, grouped console navigation, search and list view, with a consistent purple theme across Settings and Network Play.
-
-            Multiplayer saves
-            Browse saved sessions, resume or locate a file in Finder. Delete moves saves to Trash. New autosave filenames include the game, date, time and player count.
-
-            More ways to play together
-            Compressed ROM matching, experimental multi-core netplay, GBA link play and SNES multitap support. Each player keeps their own controls. Direct connections are tried first, with relay fallback.
-
-            Netplay compatibility varies by game and core and remains experimental. ROMs and BIOS files are not included.
-            """)
+            let content = NSTextField(wrappingLabelWithString: SetupAssistant.releaseNotes)
             content.font = .systemFont(ofSize: 13)
             content.preferredMaxLayoutWidth = 620
             content.frame = NSRect(x: 0, y: 0, width: 620, height: 340)

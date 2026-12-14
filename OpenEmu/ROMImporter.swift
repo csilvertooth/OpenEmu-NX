@@ -23,6 +23,7 @@
 // SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 import Cocoa
+import OpenEmuKit
 
 extension Notification.Name {
     static let ROMImporterDidStart  = NSNotification.Name("OEROMImporterDidStart")
@@ -54,6 +55,9 @@ final class ROMImporter: NSObject {
     @objc
     private(set) var context: NSManagedObjectContext?
     
+    // Main thread only. Pausing and resuming retain the current batch's decisions.
+    private var skippedSystems = Set<String>()
+
     private(set) var numberOfProcessedItems = 0
     private var _totalNumberOfItems = 0
     private(set) var totalNumberOfItems: Int {
@@ -238,11 +242,106 @@ final class ROMImporter: NSObject {
         numberOfProcessedItems -= 1
     }
     
+    // Called by the serial import worker, outside its managed object context.
+    func prepareSystem(_ id: String, for operation: ImportOperation) -> Bool {
+        let ready: Bool? = DispatchQueue.main.sync {
+            guard !skippedSystems.contains(id),
+                  let system = OEDBSystem.system(for: id, in: database.mainThreadContext) else { return false }
+            if !OECorePlugin.corePlugins(forSystemIdentifier: id).isEmpty {
+                return system.isEnabled ? true : nil
+            }
+            return nil
+        }
+        if let ready { return ready }
+
+        // Core appcasts arrive separately after the catalog. Give them time to load
+        // without blocking AppKit or starting another download for every ROM.
+        for attempt in 0..<20 {
+            if operation.isCancelled { return false }
+            let waiting = DispatchQueue.main.sync {
+                let updater = CoreUpdater.shared
+                guard OECorePlugin.corePlugins(forSystemIdentifier: id).isEmpty,
+                      updater.isLoadingDownloads(for: id) || updater.downloads(for: id).isEmpty else { return false }
+                if attempt == 0 && !updater.isLoadingDownloads(for: id) { updater.checkForNewCores() }
+                return true
+            }
+            if !waiting { break }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+
+        // The installer's modal loop needs to service main-queue download callbacks.
+        // Enter it from the run loop, never from a synchronous main-queue block.
+        var approved = false
+        let prompt = DispatchWorkItem {
+            guard !operation.isCancelled else { return }
+            approved = self.confirmImport(id, fileName: operation.sourceURL.lastPathComponent)
+            if !approved && !operation.isCancelled { self.skippedSystems.insert(id) }
+        }
+        RunLoop.main.perform(inModes: [.default]) { prompt.perform() }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+        prompt.wait()
+        return approved
+    }
+
+    private func confirmImport(_ id: String, fileName: String) -> Bool {
+        let context = database.mainThreadContext
+        guard let system = OEDBSystem.system(for: id, in: context) else { return false }
+        let name = system.name
+        let games = "“\(fileName)” and other \(name) games in this import"
+        let updater = CoreUpdater.shared
+        if OECorePlugin.corePlugins(forSystemIdentifier: id).isEmpty {
+            let choices = updater.downloads(for: id)
+            guard let download = choices.first else {
+                let alert = NSAlert()
+                alert.messageText = "No compatible core available for \(name)"
+                alert.informativeText = "OpenEmu-NX will skip \(games). Check your connection and Settings → Cores, then try importing again."
+                alert.addButton(withTitle: "Skip \(name)")
+                alert.runModal()
+                return false
+            }
+            let action = system.isEnabled ? "" : "enable \(name) and "
+            let request = choices.count > 1 ? "Install the selected core" : "Install \(download.name)"
+            let message = "\(request) to \(action)import \(games). Cancel skips these games."
+            var failure: Error?
+            updater.installCore(choosingFrom: choices, message: message) { _, error in failure = error }
+            if let failure {
+                if (failure as NSError).code != NSUserCancelledError { NSApp.presentError(failure) }
+                return false
+            }
+            guard !OECorePlugin.corePlugins(forSystemIdentifier: id).isEmpty else {
+                let alert = NSAlert()
+                alert.messageText = "Couldn’t load a core for \(name)"
+                alert.informativeText = "OpenEmu-NX will skip \(games). Try reinstalling the core in Settings → Cores."
+                alert.runModal()
+                return false
+            }
+        } else if !system.isEnabled {
+            let alert = NSAlert()
+            alert.messageText = "Enable \(name)?"
+            alert.informativeText = "A compatible core is already installed. Enable this library to import \(games)."
+            alert.addButton(withTitle: "Enable and Import")
+            alert.addButton(withTitle: "Skip \(name)").keyEquivalent = "\u{1b}"
+            guard alert.runModal() == .alertFirstButtonReturn else { return false }
+        }
+
+        if !system.isEnabled {
+            system.isEnabled = true
+            do {
+                try context.save()
+            } catch {
+                system.isEnabled = false
+                NSApp.presentError(error)
+                return false
+            }
+        }
+        return true
+    }
+
     private func completionHandler(for operation: ImportOperation) -> () -> Void {
         let importer = self
         return {
             let state = operation.exitStatus
-            if state == .success {
+            if state == .success || state == .skipped {
                 importer.numberOfProcessedItems += 1
             } else if state == .errorFatal {
                 importer.numberOfProcessedItems += 1
@@ -278,6 +377,13 @@ final class ROMImporter: NSObject {
         DLog("\(operationQueue.operationCount != 0 && status != .running)")
         
         if operationQueue.operationCount != 0 && status != .running {
+            if status == .stopped {
+                if Thread.isMainThread {
+                    skippedSystems.removeAll()
+                } else {
+                    DispatchQueue.main.sync { self.skippedSystems.removeAll() }
+                }
+            }
             status = .running
             operationQueue.isSuspended = false
             postNotification(name: .ROMImporterDidStart)

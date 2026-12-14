@@ -173,7 +173,7 @@ public final class CheatWorksService: Sendable {
 
     public init(configuration: CheatWorksConfiguration,
                 authClient: CheatWorksAuthClient? = nil,
-                urlSession: URLSession = .shared) {
+                urlSession: URLSession = URLSession(configuration: .ephemeral)) {
         self.configuration = configuration
         self.authClient = authClient ?? CheatWorksAuthClient(configuration: configuration)
         self.urlSession = urlSession
