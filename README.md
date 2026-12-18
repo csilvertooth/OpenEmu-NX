@@ -10,7 +10,7 @@
 
 **[Download OpenEmu-NX 0.9.1 for Apple Silicon Macs](https://github.com/csilvertooth/OpenEmu-NX/releases/download/v0.9.1/OpenEmu-NX-0.9.1.dmg)** (macOS 14 or later).
 
-**tvOS coming soon.**
+**tvOS coming soon.** Already have the TV app? See the [Apple TV quick start](#apple-tv-quick-start).
 
 ## What changes when you play online?
 
@@ -46,6 +46,33 @@ ROMs and BIOS files are not included.
 See the [release notes](docs/CHANGELOG.md), [testing and network play](docs/TESTING.md), [build instructions](docs/BUILDING.md), and [architecture](docs/ARCHITECTURE.md). Find downloads under [OpenEmu-NX Releases](https://github.com/csilvertooth/OpenEmu-NX/releases).
 
 Starting with 0.1.4, the app checks this repository's signed update feed. Downloads and feed metadata are verified with the NX public key; installation asks for confirmation by default. Builds through 0.1.3 need a one-time manual installation. Core updates use their existing upstream channels. See [update publishing](docs/UPDATES.md).
+
+## Apple TV quick start
+
+Connect your Mac and Apple TV to the same local network. Open OpenEmu-NX on both devices. If your Mac asks for local network access, allow it.
+
+### Pair your Apple TV
+
+1. **On Apple TV**, go to **Settings → Pair Mac** in OpenEmu-NX. Leave the six-letter code on screen.
+2. **On your Mac**, choose **OpenEmu-NX → Manage Apple TVs…** from the menu bar, then click **Add Apple TV…**.
+3. Choose your Apple TV from the nearby devices, enter the code, and click **Pair and Connect**.
+
+> [!IMPORTANT]
+> **Keep OpenEmu-NX open on your Apple TV after pairing.** Your Mac remembers the pairing, but the TV app needs to be on screen whenever you connect or send games. Wait for the transfer to finish before switching apps or putting the TV to sleep.
+
+### Send your first games
+
+1. On your Mac, select your Apple TV in **Manage Apple TVs…** and click **Library**.
+2. Click **Add Games to Apple TV…** and choose a console.
+3. Check the boxes next to the games you want to copy from your Mac library.
+4. Click the **Send** button. Its label reflects your selection, such as **Send 3 Games**.
+5. When the transfer finishes, choose a game from the library on your Apple TV to start playing.
+
+### Next time
+
+Open OpenEmu-NX on your Apple TV. On your Mac, go to **OpenEmu-NX → Manage Apple TVs…**, select the TV, and click **Connect** if needed. You can skip pairing.
+
+If the TV shows **Paired · Offline**, make sure it’s awake, OpenEmu-NX is on screen, and both devices are on the same network. If it still won’t connect, click **Check Connection…** on your Mac.
 
 ## Data and preferences
 
