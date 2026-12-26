@@ -7,6 +7,17 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Signed OpenEmu-NX releases.</description>
     <language>en</language>
     <item>
+      <title>OpenEmu-NX 0.9.2</title>
+      <link>https://github.com/csilvertooth/OpenEmu-NX/releases/tag/v0.9.2</link>
+      <description>Arcade games choose the core that works: if MAME or FBNeo can't load a ZIP, OpenEmu-NX tries the other when both are installed. Clearer help when importing loose arcade files. Network Play handles more kinds of games and controllers and checks that both players' systems match. NES, Genesis and GBA link games need 0.9.2 on every Mac. tvOS coming soon.</description>
+      <pubDate>Sat, 26 Dec 2026 10:56:57 -0700</pubDate>
+      <sparkle:version>152</sparkle:version>
+      <sparkle:shortVersionString>0.9.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/csilvertooth/OpenEmu-NX/releases/download/v0.9.2/OpenEmu-NX-0.9.2.dmg" length="60248246" type="application/octet-stream" sparkle:edSignature="vLOjYNJpr8NhzBKYiW01TV1FzWHbbssNx0bSeaCyBanbHBixHsJ7zcdLyrOeX4eSH1gbUhtgQz+U/boSC/mkCQ=="></enclosure>
+    </item>
+    <item>
       <title>OpenEmu-NX 0.9.1</title>
       <link>https://github.com/csilvertooth/OpenEmu-NX/releases/tag/v0.9.1</link>
       <description>Choose cores by console and see which ones Network Play uses. Import games for a disabled console to enable it or choose a compatible core. SNES9x and Flycast update with the app. Review older data in Settings → Library. Back up games and saves before upgrading. tvOS coming soon.</description>
@@ -132,6 +143,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: CTwShDiOElQJDnMHK0YucnckAjfzc2/aCRRX4IwyTyPjL1/9vr2qD3XjzQWI9bYys9Gibmqx245Hg85jbzm4CQ==
-length: 11560
+edSignature: /i3XeX7s/42+RX0tvoBssOeO7j4ecMUU/xZZdRxm+b1ja+gNQkxfaSRPzZvaxxsMpBiQEbePe5i1FNst4BXvAA==
+length: 12691
 -->
