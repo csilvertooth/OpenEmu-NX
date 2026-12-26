@@ -38,6 +38,22 @@ class ImportFailureTests: XCTestCase, ROMImporterDelegate {
     var cueSheetError: Bool?
     var notPlainTextFileError: Int?
     
+    func testLooseMAMEImportGuidance() throws {
+        let batch = ["ioa1", "rom1", "sou1", "prg1", "buf1", "no_valid_system.iso", "sf2ce.zip"]
+        let chips = batch.filter(MAMEImportGuidance.isLooseComponent)
+        XCTAssertEqual(chips, Array(batch.prefix(5)))
+        let message = try XCTUnwrap(MAMEImportGuidance.message(for: chips))
+        XCTAssertTrue(message.contains("ZIP"))
+        XCTAssertTrue(message.contains("ioa1"))
+        XCTAssertFalse(message.contains("no_valid_system.iso"))
+        XCTAssertNil(MAMEImportGuidance.message(for: []))
+        XCTAssertTrue(MAMEImportGuidance.isLooseComponent("IOC1.IC7"))
+        XCTAssertTrue(MAMEImportGuidance.isLooseComponent("201-p1.p1"))
+        for other in ["game.7z", "README", "game.bin", "track01.cue", "game.chd"] {
+            XCTAssertFalse(MAMEImportGuidance.isLooseComponent(other))
+        }
+    }
+
     @available(macOS 13.0, *)
     func testBundleResources() throws {
         try XCTSkipUnless(OpenVGDB.shared.isAvailable, "Needs the game database (openvgdb.sqlite), which the app downloads; a fresh CI machine does not have it")

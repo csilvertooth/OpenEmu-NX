@@ -278,6 +278,35 @@ enum NetworkPlayCore {
     static func name(for system: String) -> String? {
         profiles.first { $0.0 == system }?.1
     }
+
+    // Runtime profiles this Mac can play. An unknown one is never assumed to be SNES.
+    static func system(forProfile profile: String) -> String? {
+        switch profile {
+        case "snes9x-1.63-smk-ntsc-v1-abi1", "snes9x-1.63-general-v2-abi1",
+             "snes9x-1.63-mp3-v1-abi1", "snes9x-1.63-mp4-v1-abi1", "snes9x-1.63-mp5-v1-abi1":
+            return "openemu.system.snes"
+        default: break
+        }
+        let parts = profile.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "oe1", parts[2].utf8.count == 64,
+              parts[2].utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        switch parts[1] {
+        case "nes": return "openemu.system.nes"
+        case "sg": return "openemu.system.sg"
+        case "gbalink": return "openemu.system.gba"
+        default: return nil
+        }
+    }
+
+    static func fileExtension(for system: String) -> String? {
+        switch system {
+        case "openemu.system.snes": return ".sfc"
+        case "openemu.system.nes": return ".nes"
+        case "openemu.system.sg": return ".gen"
+        case "openemu.system.gba": return ".gba"
+        default: return nil
+        }
+    }
 }
 
 @MainActor
@@ -1786,12 +1815,19 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         if index != nil { status.stringValue = "Preparing compressed ROM for netplay…" }
         return try await NetworkROMPreparation.shared.prepare(source: source, index: index, retainedRoot: retained)
     }
+    private func networkSystem(for profile: String) throws -> String {
+        guard let system = NetworkPlayCore.system(forProfile: profile) else {
+            throw fail("The host’s game uses a system or core this Mac cannot play online.")
+        }
+        return system
+    }
     private func matchLibraryGame(expectedSHA: String, profile: String, allowTransfer: Bool = false, downloadIfMissing: Bool = false) async throws -> Bool {
+        let system = try networkSystem(for: profile)
         guard let context = OELibraryDatabase.default?.mainThreadContext else { throw fail("Open your game library first.") }
         let request = NSFetchRequest<OEDBRom>(entityName: OEDBRom.entityName)
         let games = try context.fetch(request).filter {
             !$0.isDeleted && $0.game != nil && $0.url != nil
-                && ($0.game?.system?.systemIdentifier == (profile.hasPrefix("oe1.nes.") ? "openemu.system.nes" : profile.hasPrefix("oe1.sg.") ? "openemu.system.sg" : profile.hasPrefix("oe1.gbalink.") ? "openemu.system.gba" : "openemu.system.snes"))
+                && $0.game?.system?.systemIdentifier == system
         }
         status.stringValue = "Finding the host’s game in your library by extracted ROM SHA-256…"
         var match: Int?
@@ -1850,7 +1886,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         // Only trusted local metadata selects executable code; never use a remote plugin path.
         for key in ["NX_NETPLAY_BACKEND", "NX_NETPLAY_CORE", "NX_NETPLAY_SYSTEM", "NX_NETPLAY_VIEW", "NX_NETPLAY_PLAYERS"] { environment.removeValue(forKey: key) }
         let profile = (room?["compatibility"] as? [String: Any])?["profile"] as? String ?? ""
-        let system = selectedSystem ?? (profile.hasPrefix("oe1.nes.") ? "openemu.system.nes" : profile.hasPrefix("oe1.sg.") ? "openemu.system.sg" : profile.hasPrefix("oe1.gbalink.") ? "openemu.system.gba" : "openemu.system.snes")
+        let system = try selectedSystem ?? networkSystem(for: profile)
         if let coreName = NetworkPlayCore.name(for: system) {
             if system == "openemu.system.snes" {
                 environment["NX_NETPLAY_BACKEND"] = coreName.lowercased()
@@ -2108,7 +2144,9 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
             profile = request.profile
         }
         let safeTitle = String(title.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || " -_".unicodeScalars.contains($0) }.prefix(100))
-        let fileExtension = profile.hasPrefix("oe1.nes.") ? ".nes" : profile.hasPrefix("oe1.sg.") ? ".gen" : profile.hasPrefix("oe1.gbalink.") ? ".gba" : ".sfc"
+        guard let fileExtension = NetworkPlayCore.fileExtension(for: try networkSystem(for: profile)) else {
+            throw fail("Downloads are not available for this system.")
+        }
         let destination = directory.appendingPathComponent((safeTitle.isEmpty ? "Network Game" : safeTitle) + fileExtension)
         var importURL = destination
         if !UserDefaults.standard.bool(forKey: OECopyToLibraryKey) {
@@ -2377,6 +2415,7 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
         var config: [String: Any] = ["endpoint": base.absoluteString, "room_id": roomID, "token": memberToken,
                                     "rom_transfer_progress": progressURL.path, "rom": rom.path, "serve_rom": true, "headless": true, "allow_rom_transfer": true,
                                     "connection": "automatic", "rollback": true, "delay": 3]
+        config["system_identifier"] = selectedROM.game?.system?.systemIdentifier ?? ""
         addDownloadMetadata(selectedROM,to:&config)
         if let servers = try selectedSTUN() { config["stun_servers"] = servers }
         config["connection"]="direct"
@@ -2689,6 +2728,10 @@ final class NetworkPlayController: NSObject, NSMenuItemValidation, NSTextFieldDe
                 guard let compatibility = manifest["compatibility"] as? [String: Any],
                       let sha = compatibility["rom_sha256"] as? String, NXIncrementalSaveBackup.validHash(sha),
                       let profile = compatibility["profile"] as? String else { throw self.fail("The host returned invalid game information.") }
+                // Older hosts can leave the system out; the profile then decides.
+                if let system = manifest["system"] as? String, !system.isEmpty, try self.networkSystem(for: profile) != system {
+                    throw self.fail("The host’s system does not match its game core.")
+                }
                 if manifest["spectator"] as? Bool == true { role = "spectator" }
                 let allowTransfer = role == "guest" && manifest["allow_downloads"] as? Bool == true
                 if downloadIfMissing && !allowTransfer {

@@ -12,6 +12,16 @@ static void check(int code){require(code==EMU_OK,"Runtime call failed");}
 template<class F> void rejects(F fn){bool rejected=false;try{fn();}catch(const std::exception&){rejected=true;}require(rejected,"Invalid input accepted");}
 static std::vector<uint16_t> pixels(const emu_frame &f){std::vector<uint16_t> v;for(unsigned y=0;y<f.height;++y)v.insert(v.end(),f.video+y*f.pitch,f.video+y*f.pitch+f.width);return v;}
 static void unit(){
+ Rollback wide(0,[]{return Rollback::State{0};},[](const auto &){},
+  [](unsigned,uint16_t local,uint16_t peer,bool replay){
+   require(local==0x3000 && peer==(replay?0x3fff:0),"Wide rollback correction lost buttons");
+  },[](unsigned,const auto &){},{},0x3fff);
+ rejects([&]{wide.advance(0x4000);});
+ rejects([&]{wide.putRemote(1,0x4000);});
+ wide.advance(0x3000);
+ wide.putRemote(1,0x3fff);
+ wide.reconcile();
+ require(wide.replayedFrames==1 && wide.confirmed()==1,"Wide input did not correct prediction");
  uint64_t state=0;unsigned emitted=0,confirmed=0;std::vector<std::array<uint16_t,2>> applied,journal;
  Rollback r(0,[&](){Rollback::State b(8);memcpy(b.data(),&state,8);return b;},[&](const auto &b){memcpy(&state,b.data(),8);},
  [&](unsigned,uint16_t a,uint16_t b,bool replay){state=state*31+a+17*b;if(!replay){++emitted;applied.push_back({a,b});}},[&](unsigned n,const auto &){require(journal.size()==n,"Checkpoint preceded confirmed input journal");++confirmed;},

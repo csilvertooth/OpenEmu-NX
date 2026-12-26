@@ -7,6 +7,15 @@ static void require(bool value,const char *message){if(!value)throw std::runtime
 template<class F> static void rejects(F fn){bool threw=false;try{fn();}catch(const std::exception &){threw=true;}require(threw,"Invalid packet accepted");}
 static uint16_t mask(unsigned player,unsigned frame){return uint16_t(((frame%17==0)?4:0)|((frame%31<3)?8:0)|(player?32:16));}
 int main(){try{
+ InputTransport wide(0x3fff),peer(0x3fff);
+ wide.sample(1,0x3fff);
+ rejects([&]{wide.sample(2,0x4000);});
+ auto packet=wide.packet();
+ require(packet.size()==12,"Wide input changed packet width");
+ rejects([&]{InputTransport{}.receive(packet,1);});
+ require(peer.receive(packet,1)==std::vector<InputTransport::Input>{{1,0x3fff}},"Wide mask truncated");
+ packet[11]=0x40;
+ rejects([&]{InputTransport(0x3fff).receive(packet,1);});
  InputTransport a,b;
  a.sample(1,4);auto first=a.packet();a.sample(2,0);auto second=a.packet();
  // Losing the first packet does not block delivery of the release or exact tap.

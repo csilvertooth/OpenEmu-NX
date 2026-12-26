@@ -8,6 +8,7 @@
 #import <OpenGL/gl.h>
 #import <objc/message.h>
 #include "../Snes9x/emu_runtime.h"
+#include <dlfcn.h>
 #include <vector>
 #include <string>
 #include <cstring>
@@ -41,11 +42,30 @@ struct emu_runtime {
  uint32_t frameUS=16667;
 };
 static emu_runtime *active=nullptr;
-static std::string profile;
+static std::string profile,compatibility;
 static NSData *snapshot(emu_runtime *r){return r->gba?[r->core serializeLinkedStateWithError:nil]:r->nativeSnapshot?[r->core serializeNetplayStateWithError:nil]:[r->core serializeStateWithError:nil];}
 static std::string sha(NSData *d){unsigned char h[32];CC_SHA256(d.bytes,(CC_LONG)d.length,h);char s[65];for(int i=0;i<32;i++)snprintf(s+i*2,3,"%02x",h[i]);return s;}
 uint32_t emu_runtime_abi(){return EMU_RUNTIME_ABI;}
 const char *emu_runtime_profile(){return profile.c_str();}
+// Valid after emu_create, like the profile.
+const char *emu_compatibility_id(){return compatibility.c_str();}
+static bool isDigest(const std::string &s){return s.size()==64 && s.find_first_not_of("0123456789abcdef")==std::string::npos;}
+// Cores built with a shared engine identity export it. RTLD_FIRST keeps the
+// lookup inside this bundle, so another image can never answer for it.
+static bool engineIdentity(NSBundle *bundle,std::string &engine,std::string &runtime){
+ void *handle=dlopen(bundle.executablePath.fileSystemRepresentation,RTLD_LAZY|RTLD_NOLOAD|RTLD_FIRST);
+ if(!handle)return false;
+ auto shared=reinterpret_cast<const char *(*)(void)>(dlsym(handle,"nx_engine_digest"));
+ const char *value=shared?shared():nullptr;if(value)engine=value;
+ dlclose(handle);
+ if(shared){runtime=engine;return isDigest(engine);}
+ // Older cores match only the same core and adapter binaries, as before.
+ NSData *core=[NSData dataWithContentsOfURL:bundle.executableURL];
+ Dl_info self{};if(!core.length || !dladdr(reinterpret_cast<const void *>(&emu_create),&self) || !self.dli_fname)return false;
+ NSData *adapter=[NSData dataWithContentsOfFile:[NSFileManager.defaultManager stringWithFileSystemRepresentation:self.dli_fname length:strlen(self.dli_fname)]];
+ if(!adapter.length)return false;
+ engine=sha(core);runtime=sha(adapter);return true;
+}
 static void drain(emu_runtime *r,OEGameCore *c,unsigned side,bool capture){
  OERingBuffer *ring=(OERingBuffer *)[c audioBufferAtIndex:0];ring.anticipatesUnderflow=NO;
  NSUInteger n=ring.availableBytes;std::vector<int16_t> data((n+1)/2);n=[ring read:data.data() maxLength:n];
@@ -101,8 +121,8 @@ int32_t emu_create(uint32_t abi,const uint8_t *rom,uint32_t length,emu_runtime *
  NSData *state=snapshot(r);if(!state.length || state.length>2*1024*1024){emu_destroy(r);return EMU_STATE;}
  // GBA save memory can be discovered after boot; reserve bounded snapshot space.
  r->stateSize=gba?2*1024*1024:uint32_t(state.length)+64;r->frameUS=uint32_t(llround(1000000/c.frameInterval));
- NSData *binary=[NSData dataWithContentsOfURL:bundle.executableURL];if(!binary.length){emu_destroy(r);return EMU_INTERNAL;}
- profile=std::string(gba?"oe1.gbalink.":genesis?"oe1.sg.":"oe1.nes.")+sha(binary);*out=r;return EMU_OK;
+ std::string engine,runtime;if(!engineIdentity(bundle,engine,runtime)){emu_destroy(r);return EMU_INTERNAL;}
+ profile=std::string(gba?"oe1.gbalink.":genesis?"oe1.sg.":"oe1.nes.")+engine;compatibility=runtime;*out=r;return EMU_OK;
 }}
 uint32_t emu_frame_duration_us(emu_runtime *r){return r?r->frameUS:0;}
 int32_t emu_step(emu_runtime *r,uint16_t p1,uint16_t p2,emu_frame *out){@autoreleasepool{

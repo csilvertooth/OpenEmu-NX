@@ -14,6 +14,9 @@
 
 mLOG_DEFINE_CATEGORY(GBA_HW, "GBA Pak Hardware", "gba.hardware");
 
+// OpenEmu runs both cable peers in one session with a shared UTC clock.
+bool nxGBALinkUTC = false;
+
 MGBA_EXPORT const int GBA_LUX_LEVELS[10] = { 5, 11, 18, 27, 42, 62, 84, 109, 139, 183 };
 
 static void _readPins(struct GBACartridgeHardware* hw);
@@ -285,7 +288,11 @@ void _rtcUpdateClock(struct GBACartridgeHardware* hw) {
 	t -= hw->rtc.offset;
 
 	struct tm date;
-	localtime_r(&t, &date);
+	if (nxGBALinkUTC) {
+		gmtime_r(&t, &date);
+	} else {
+		localtime_r(&t, &date);
+	}
 	hw->rtc.time[0] = _rtcBCD(date.tm_year - 100);
 	hw->rtc.time[1] = _rtcBCD(date.tm_mon + 1);
 	hw->rtc.time[2] = _rtcBCD(date.tm_mday);

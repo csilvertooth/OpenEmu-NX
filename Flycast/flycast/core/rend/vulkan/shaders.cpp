@@ -75,6 +75,9 @@ layout (std140, set = 0, binding = 1) uniform FragmentShaderUniforms
 	vec4 ditherDivisor;
 	float cp_AlphaTestValue;
 	float sp_FOG_DENSITY;
+#ifdef NX_COURT_DEPTH
+	float courtDepthBias;
+#endif
 } uniformBuffer;
 
 layout (push_constant) uniform pushBlock
@@ -289,6 +292,18 @@ void main()
 	highp float w = 100000.0 / vtx_uv.z;
 #else
 	highp float w = 100000.0 * vtx_uv.z;
+#endif
+#ifdef NX_COURT_DEPTH
+	// Virtua Tennis draws bright neutral markings almost coplanar with the
+	// court. Offset by less than a pixel of depth slope before log mapping.
+	// Flat overlays get zero offset. Retain depth testing against players.
+	if (uniformBuffer.courtDepthBias > 0.0) {
+		highp float slope = abs(dFdy(w));
+		float low = min(color.r, min(color.g, color.b));
+		float high = max(color.r, max(color.g, color.b));
+		if (low > 0.60 && high - low < 0.10 && w > 0.0)
+			w += min(slope * uniformBuffer.courtDepthBias, w * 0.002);
+	}
 #endif
 	gl_FragDepth = log2(1.0 + max(w, -0.999999)) / 34.0;
 

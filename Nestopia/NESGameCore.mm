@@ -54,6 +54,14 @@
 #include <fstream>
 #include <sstream>
 
+#include "nx_engine_digest.h"
+
+extern "C" __attribute__((visibility("default"), used))
+const char *nx_engine_digest(void)
+{
+    return NX_ENGINE_DIGEST;
+}
+
 #define SAMPLERATE 48000
 #define OVERSCAN_VERTICAL 8
 #define OVERSCAN_HORIZONTAL 8

@@ -47,6 +47,8 @@ struct SaveRun {uint32_t frames;uint16_t player1,player2;std::array<uint16_t,3> 
 // unchanged input periods; callbacks allow cancellation during lengthy replay.
 class SaveJournal {
 public:
+ SaveJournal()=default;
+ explicit SaveJournal(uint16_t maxMask):maxMask_(checkedInputLimit(maxMask)){}
  static constexpr uint32_t MaxFrames=10000000,MaxRuns=1000000;
  static constexpr size_t MaxBytes=14u*MaxRuns+512u;
  unsigned players=2;
@@ -57,7 +59,7 @@ public:
  void append(uint32_t frame,uint16_t p1,uint16_t p2){append(frame,SaveInputs{p1,p2,0,0,0});}
  void append(uint32_t frame,const SaveInputs &pads){
   if(players<2 || players>5 || frame!=frames_+1 || frame>MaxFrames)throw std::runtime_error("Invalid confirmed saved-game input");
-  for(unsigned p=0;p<5;++p)if(pads[p]>4095 || (p>=players && pads[p]))throw std::runtime_error("Invalid saved player input");
+  for(unsigned p=0;p<5;++p)if(pads[p]>maxMask_ || (p>=players && pads[p]))throw std::runtime_error("Invalid saved player input");
   if(!runs_.empty() && runs_.back().inputs()==pads)++runs_.back().frames;
   else{if(runs_.size()>=MaxRuns)throw std::runtime_error("Saved-game input history is full");runs_.push_back({1,pads[0],pads[1],{pads[2],pads[3],pads[4]}});}
   frames_=frame;
@@ -91,7 +93,7 @@ public:
   b.insert(b.end(),identity.profile.begin(),identity.profile.end());for(const auto &run:runs_){appendValue(b,run.frames,4);appendValue(b,run.player1,2);appendValue(b,run.player2,2);for(unsigned p=2;p<players;++p)appendValue(b,run.extra[p-2],2);}
   auto digest=saveDigest(b);b.insert(b.end(),digest.begin(),digest.end());return b;
  }
- static SaveJournal decode(const Bytes &b,const SaveIdentity &expected,SaveLoadPolicy policy=SaveLoadPolicy::ExactRuntime){
+ static SaveJournal decode(const Bytes &b,const SaveIdentity &expected,SaveLoadPolicy policy=SaveLoadPolicy::ExactRuntime,uint16_t maxMask=0xfff){
   validateIdentity(expected);
   constexpr size_t fixed=24+128+32;
   if(b.size()<fixed || b.size()>MaxBytes || !std::equal(b.begin(),b.begin()+8,"EMUXJNL1"))throw std::runtime_error("Invalid multiplayer save format");
@@ -101,7 +103,7 @@ public:
   unsigned players=version==1?2:flags;
   auto frames=uint32_t(r.get(4)),count=uint32_t(r.get(4));unsigned profileLength=unsigned(r.get(2));
   if(r.get(2)!=0 || !frames || frames>MaxFrames || !count || count>MaxRuns || !profileLength || profileLength>128 || body.size()!=24+128+profileLength+size_t(count)*(4+2*players))throw std::runtime_error("Invalid multiplayer save bounds");
-  SaveJournal j;j.players=players;for(auto *d:{&j.identity.rom,&j.identity.runtime,&j.identity.initialState,&j.finalState})for(auto &value:*d)value=uint8_t(r.get(1));
+  SaveJournal j(maxMask);j.players=players;for(auto *d:{&j.identity.rom,&j.identity.runtime,&j.identity.initialState,&j.finalState})for(auto &value:*d)value=uint8_t(r.get(1));
   for(unsigned i=0;i<profileLength;++i)j.identity.profile+=char(r.get(1));validateIdentity(j.identity);
   if(!(j.identity==expected)){
    if(policy!=SaveLoadPolicy::VerifyReplay || !replayIdentity(j.identity,expected))throw std::runtime_error("Saved game needs a compatible ROM, core profile and initial state; original kept unchanged");
@@ -109,8 +111,8 @@ public:
   }
   uint64_t total=0;j.runs_.reserve(count);
   for(uint32_t i=0;i<count;++i){SaveRun run{uint32_t(r.get(4)),uint16_t(r.get(2)),uint16_t(r.get(2))};
-   for(unsigned p=2;p<players;++p){run.extra[p-2]=uint16_t(r.get(2));if(run.extra[p-2]>4095)throw std::runtime_error("Invalid saved player input");}
-   total+=run.frames;if(!run.frames || (run.player1|run.player2)>4095 || total>frames)throw std::runtime_error("Invalid saved-game input history");
+   for(unsigned p=2;p<players;++p){run.extra[p-2]=uint16_t(r.get(2));if(run.extra[p-2]>j.maxMask_)throw std::runtime_error("Invalid saved player input");}
+   total+=run.frames;if(!run.frames || (run.player1|run.player2)>j.maxMask_ || total>frames)throw std::runtime_error("Invalid saved-game input history");
    if(!j.runs_.empty() && run.inputs()==j.runs_.back().inputs())throw std::runtime_error("Noncanonical saved-game input history");
    j.runs_.push_back(run);
   }
@@ -122,6 +124,7 @@ public:
   verifyFinal(actual);identity=current;verificationRequired_=false;
  }
 private:
+ uint16_t maxMask_=0xfff;
  bool verificationRequired_=false;uint32_t frames_=0;std::vector<SaveRun> runs_;
  static void appendValue(Bytes &b,uint64_t value,unsigned bytes){emu::append(b,value,bytes);}
  static void validateIdentity(const SaveIdentity &id){

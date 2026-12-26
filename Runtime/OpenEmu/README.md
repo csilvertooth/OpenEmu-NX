@@ -2,7 +2,7 @@
 
 This is an additional backend for the existing netplay ABI. SNES continues to use the dedicated Snes9x backend. Native plugin adapters cover NES/Nestopia, Genesis/Genesis Plus GX, and experimental two-handheld GBA/mGBA link. It is experimental; this does not enable every OpenEmu system.
 
-The frontend selects a locally installed core, never a plugin path supplied by a peer. Compatibility includes the extracted ROM SHA-256, adapter binary SHA-256, core binary SHA-256 (in the profile), and initial state SHA-256. Players must match all of them. Archives are prepared before readiness. Each helper uses private temporary support/BIOS directories, starts from factory battery state, and does not read or overwrite the local-play saves.
+The frontend selects a locally installed core, never a plugin path supplied by a peer. Compatibility includes the extracted ROM SHA-256, a core identity (in the profile), a runtime identity, and initial state SHA-256. Cores that export `nx_engine_digest` use that source digest for both identities, so different builds of the same engine match; older cores use the core and adapter binary SHA-256. Players must match all of them. Archives are prepared before readiness. Each helper uses private temporary support/BIOS directories, starts from factory battery state, and does not read or overwrite the local-play saves.
 
 Saved local player-one bindings are mapped to the negotiated network slot. Remote controller layouts are not transferred. NES uses the system's eight button indices; Genesis and SNES use their respective twelve-button indices. The adapter converts bitmap video to RGB565 and synchronously resamples PCM to the existing 32040 Hz stereo presentation path. Resampler history is part of each rollback snapshot.
 

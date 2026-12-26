@@ -20,6 +20,8 @@
 #include <errno.h>
 #include <fcntl.h>
 
+extern bool nxGBALinkUTC;
+
 // Some testing was done here...
 // Erase cycles can vary greatly.
 // Some games may vary anywhere between about 2000 cycles to up to 30000 cycles. (Observed on a Macronix (09C2) chip).
@@ -661,7 +663,7 @@ void GBASavedataRTCRead(struct GBASavedata* savedata) {
 	date.tm_min = _unBCD(savedata->gpio->rtc.time[5]);
 	date.tm_sec = _unBCD(savedata->gpio->rtc.time[6]);
 	date.tm_isdst = -1;
-	rtcTime = mktime(&date);
+	rtcTime = nxGBALinkUTC ? timegm(&date) : mktime(&date);
 #else
 	struct SceDateTime date;
 	date.year = _unBCD(savedata->gpio->rtc.time[0]) + 2000;

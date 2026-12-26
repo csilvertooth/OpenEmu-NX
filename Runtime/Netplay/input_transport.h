@@ -13,6 +13,8 @@ namespace emu {
 // when simulation is stalled or has reached its finite test endpoint.
 class InputTransport {
 public:
+ InputTransport()=default;
+ explicit InputTransport(uint16_t maxMask):maxMask_(checkedInputLimit(maxMask)){}
  static constexpr unsigned Window=120,MaxPacketBytes=10+Window*2;
  using Input=std::pair<unsigned,uint16_t>;
  unsigned latest()const{return latest_;}
@@ -22,7 +24,7 @@ public:
  bool drained()const{return acknowledged_==latest_;}
  unsigned duplicateInputs=0;
  void sample(unsigned frame,uint16_t mask){
-  if(frame!=latest_+1 || latest_==std::numeric_limits<unsigned>::max() || mask>4095 || pending()>=Window)
+  if(frame!=latest_+1 || latest_==std::numeric_limits<unsigned>::max() || mask>maxMask_ || pending()>=Window)
    throw std::runtime_error("Invalid or excessive pending local input");
   outbound_.emplace(frame,mask);latest_=frame;
  }
@@ -43,7 +45,7 @@ public:
   unsigned first=count?last-count+1:0;
   for(unsigned i=0;i<count;++i){
    unsigned frame=first+i;uint16_t mask=reader.get(2);
-   if(mask>4095)throw std::runtime_error("Invalid input bundle mask");
+   if(mask>maxMask_)throw std::runtime_error("Invalid input bundle mask");
    // A delayed datagram older than retained receipt history cannot contribute
    // a new input or regress an ACK. Ignore it rather than killing the session.
    if(frame<received_ && received_-frame>Window)continue;
@@ -63,6 +65,7 @@ public:
   return incoming;
  }
 private:
+ uint16_t maxMask_=0xfff;
  unsigned latest_=0,received_=0,acknowledged_=0;
  std::map<unsigned,uint16_t> outbound_,inbound_;
 };

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Chris Silvertooth. SPDX-License-Identifier: BSD-3-Clause
 #pragma once
+#include "wire.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -22,11 +23,11 @@ public:
  static constexpr unsigned Horizon=16,Window=120;
  using MultiStep=std::function<void(unsigned,const Inputs&,bool)>;
  using MultiInput=std::function<void(unsigned,const Inputs&)>;
- Rollback(unsigned localPlayer,Capture capture,Restore restore,Step step,Confirm confirm,ConfirmedInput input={})
+ Rollback(unsigned localPlayer,Capture capture,Restore restore,Step step,Confirm confirm,ConfirmedInput input={},uint16_t maxMask=0xfff)
   :Rollback(2,localPlayer,capture,restore,[step](unsigned f,const Inputs &p,bool replay){step(f,p[0],p[1],replay);},confirm,
-   [input](unsigned f,const Inputs &p){if(input)input(f,p[0],p[1]);}){}
- Rollback(unsigned players,unsigned localPlayer,Capture capture,Restore restore,MultiStep step,Confirm confirm,MultiInput input={})
-  :players_(players),localPlayer_(localPlayer),capture_(capture),restore_(restore),step_(step),confirm_(confirm),confirmedInput_(input){
+   [input](unsigned f,const Inputs &p){if(input)input(f,p[0],p[1]);},maxMask){}
+ Rollback(unsigned players,unsigned localPlayer,Capture capture,Restore restore,MultiStep step,Confirm confirm,MultiInput input={},uint16_t maxMask=0xfff)
+  :maxMask_(checkedInputLimit(maxMask)),players_(players),localPlayer_(localPlayer),capture_(capture),restore_(restore),step_(step),confirm_(confirm),confirmedInput_(input){
   if(players<2 || players>5 || localPlayer>=players)throw std::runtime_error("Invalid player topology");
  }
  unsigned next()const{return next_;}
@@ -37,7 +38,7 @@ public:
  void putRemote(unsigned player,unsigned frame,uint16_t mask){
   if(player>=players_ || player==localPlayer_)throw std::runtime_error("Invalid remote player");
   auto &remote=remote_[player];
-  if(!frame || mask>4095 || frame>next_+Window || (frame<confirmed_ && confirmed_-frame>Window))
+  if(!frame || mask>maxMask_ || frame>next_+Window || (frame<confirmed_ && confirmed_-frame>Window))
    throw std::runtime_error("Remote input outside rollback window");
   auto found=remote.find(frame);
   if(found!=remote.end()){if(found->second!=mask)throw std::runtime_error("Conflicting remote input");return;}
@@ -61,11 +62,12 @@ public:
   confirm();
  }
  void advance(uint16_t local){
-  if(local>4095 || !ready() || dirty_)throw std::runtime_error("Rollback cannot advance");
+  if(local>maxMask_ || !ready() || dirty_)throw std::runtime_error("Rollback cannot advance");
   Record record;record.inputs[localPlayer_]=local;predictInputs(next_,record);if(!actual(next_))record.before=capture();
   run(next_,record,false);frames_.emplace(next_,std::move(record));++next_;confirm();
  }
 private:
+ uint16_t maxMask_;
  struct Record{Inputs inputs{};State before,checkpoint;};
  unsigned players_,localPlayer_,next_=1,confirmed_=0,dirty_=0;
  std::array<std::map<unsigned,uint16_t>,5> remote_;

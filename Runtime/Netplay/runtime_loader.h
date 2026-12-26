@@ -19,6 +19,11 @@ struct NXRuntimeAPI {
  decltype(&::emu_state_copy) copy;
  decltype(&::emu_state_restore) restore;
  decltype(&::emu_compatibility_id) compatibility = nullptr;
+ // Present only while a portable engine is bound.
+ int (*usesDelay)(emu_runtime *)=nullptr;
+ int32_t (*stepPads)(emu_runtime *,uint64_t,uint64_t,emu_frame *)=nullptr;
+ uint32_t (*canonicalSize)(const uint8_t *,uint32_t)=nullptr;
+ const char *(*error)(void)=nullptr;
  NXRuntimeAPI(){
   void *handle=RTLD_DEFAULT;
   const char *backend=getenv("NX_NETPLAY_BACKEND");

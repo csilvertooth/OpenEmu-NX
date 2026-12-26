@@ -66,4 +66,13 @@ final class GameLaunchTests: XCTestCase {
         XCTAssertNil(MainWindowController.autosaveForLaunch(nil, coreIdentifier: "org.openemu.FBNeo"))
         XCTAssertNil(MainWindowController.autosaveForLaunch(nil, coreIdentifier: nil))
     }
+
+    func testFreshArcadeLaunchOrder() {
+        let mame = "org.openemu.MAME", fb = "org.openemu.FBNeo"
+        let both = [mame, fb]
+        XCTAssertEqual(OEGameDocument.arcadeLaunchOrder(preferred: mame, previous: fb, installed: both), [fb, mame])
+        XCTAssertEqual(OEGameDocument.arcadeLaunchOrder(preferred: mame, previous: nil, installed: both), both)
+        XCTAssertEqual(OEGameDocument.arcadeLaunchOrder(preferred: mame, previous: fb, installed: [mame]), [mame])
+        XCTAssertEqual(OEGameDocument.arcadeLaunchOrder(preferred: fb, previous: nil, installed: both), [fb, mame])
+    }
 }

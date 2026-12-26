@@ -42,6 +42,17 @@ static void realCore(const char *romPath,const char *tracePath){
  }catch(...){emu_destroy(core);throw;}emu_destroy(core);
 }
 int main(int argc,char **argv){try{
+ SaveJournal wide(0x3fff);
+ wide.identity.profile="wide-test";
+ wide.players=3;
+ rejects([&]{wide.append(1,SaveInputs{0,0,0x4000});});
+ wide.append(1,SaveInputs{0,0,0x3000});
+ auto encodedWide=wide.encode();
+ rejects([&]{SaveJournal::decode(encodedWide,wide.identity);});
+ auto continued=SaveJournal::decode(encodedWide,wide.identity,SaveLoadPolicy::ExactRuntime,0x3fff);
+ continued.append(2,SaveInputs{0,0,0x3000});
+ require(continued.runs().size()==1 && continued.runs()[0].extra[0]==0x3000 &&
+         continued.encode().size()==encodedWide.size(),"Wide input changed saved runs");
  SaveIdentity id{"snes9x-test",saveDigest(Bytes{1}),saveDigest(Bytes{2}),saveDigest(Bytes{3})};
  SaveJournal journal;journal.identity=id;
  for(unsigned f=1;f<=240;++f)journal.append(f,f==61?4:0,f>=120&&f<125?32:0);

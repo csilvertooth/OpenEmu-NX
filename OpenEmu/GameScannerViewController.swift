@@ -25,6 +25,23 @@
 import Foundation
 import OpenEmuSystem
 
+enum MAMEImportGuidance {
+    // Only classify failed, unidentified files. Common board labels (CPS) and
+    // numbered ROM sockets (Neo Geo) are hints, never import or audit rules.
+    static func isLooseComponent(_ filename: String) -> Bool {
+        let name = filename.lowercased()
+        if ["buf1", "ioa1", "prg1", "rom1", "sou1"].contains(name) { return true }
+        return name.range(of: #"^(?:[a-z0-9_-]+\.(?:ic[0-9]+|[0-9]{1,2}[a-f])|[0-9]{3}-[pcmsv][0-9]+\.[pcmsv][0-9]+)$"#,
+                          options: .regularExpression) != nil
+    }
+
+    static func message(for filenames: [String]) -> String? {
+        guard !filenames.isEmpty else { return nil }
+        let guidance = NSLocalizedString("For MAME games, drag the original ZIP file into your library. Keep its original name and leave it zipped.", comment: "Import error for loose arcade ROM chips")
+        return guidance + filenames.map { "\n• \"\($0)\"" }.joined()
+    }
+}
+
 final class GameScannerViewController: NSViewController {
 
     @objc public static let OEGameScannerToggleNotification = Notification.Name("OEGameScannerToggleNotification")
@@ -610,6 +627,7 @@ extension GameScannerViewController: ROMImporterDelegate {
     private func showFailedImportItems() {
         var itemsAlreadyInDatabase: String?
         var itemsAlreadyInDatabaseFileUnreachable: String?
+        var looseMAMEFiles: [String] = []
         var itemsNoSystem: String?
         var itemsDisallowArchivedFile: String?
         var itemsEmptyFile: String?
@@ -638,6 +656,10 @@ extension GameScannerViewController: ROMImporterDelegate {
                 itemsAlreadyInDatabaseFileUnreachable! += "\n• " + String(format: NSLocalizedString("\"%@\" in %@", comment:"Import error description: file already imported (first item: filename, second item: system library name)"), failedFilename, failedItem.romLocation!)
 
             } else if error.domain == OEImportErrorDomainFatal && error.code == OEImportErrorCode.noSystem.rawValue {
+                if MAMEImportGuidance.isLooseComponent(failedFilename) {
+                    looseMAMEFiles.append(failedFilename)
+                    continue
+                }
                 if itemsNoSystem == nil {
                     itemsNoSystem = NSLocalizedString("No valid system detected:", comment:"")
                 }
@@ -712,7 +734,7 @@ extension GameScannerViewController: ROMImporterDelegate {
         }
 
         // Concatenate messages
-        let failedMessage = [itemsAlreadyInDatabase, itemsAlreadyInDatabaseFileUnreachable, itemsNoSystem, itemsDisallowArchivedFile, itemsEmptyFile, itemsDiscDescriptorUnreadableFile, itemsDiscDescriptorMissingFiles, itemsDiscDescriptorNotPlainTextFile, itemsDiscDescriptorNoPermissionReadFile, itemsCueSheetInvalidFileFormat, itemsDreamcastGDIInvalidFileFormat].compactMap{$0}.joined(separator:"\n\n")
+        let failedMessage = [MAMEImportGuidance.message(for: looseMAMEFiles), itemsAlreadyInDatabase, itemsAlreadyInDatabaseFileUnreachable, itemsNoSystem, itemsDisallowArchivedFile, itemsEmptyFile, itemsDiscDescriptorUnreadableFile, itemsDiscDescriptorMissingFiles, itemsDiscDescriptorNotPlainTextFile, itemsDiscDescriptorNoPermissionReadFile, itemsCueSheetInvalidFileFormat, itemsDreamcastGDIInvalidFileFormat].compactMap{$0}.joined(separator:"\n\n")
 
         let alert = OEAlert()
         alert.messageText = NSLocalizedString("Files failed to import.", comment: "")

@@ -1,3 +1,15 @@
+# 0.9.2 (152)
+
+- Arcade games choose the core that works. If MAME or FBNeo can't load a game's ZIP, OpenEmu-NX tries the other one when both are installed, and remembers which one worked.
+- Clearer help when you import loose arcade files: keep the original ZIP, with its original name.
+- Network Play handles more kinds of games and controllers, and checks that both players use a matching system before a game starts or downloads.
+
+**Network Play** — NES, Genesis and GBA link games need 0.9.2 on every Mac. Update everyone before you play.
+
+Requires an Apple Silicon Mac running macOS 14 or later. Network Play is experimental. Games and BIOS files are not included.
+
+tvOS coming soon.
+
 # 0.9.1 (147)
 
 - Choose cores by console during setup. Multiplayer cores are highlighted, and only the consoles you check appear in your library.

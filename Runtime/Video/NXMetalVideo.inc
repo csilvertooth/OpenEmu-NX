@@ -85,13 +85,20 @@ struct NXVideoUniforms {simd_float2 scale;uint32_t effect;float strength;};
   NSError *error=nil;if(device)_renderer=[[NXMetalVideoRenderer alloc]initWithDevice:device error:&error];
   _rendererFailure=error.localizedDescription ?: (_renderer ? nil:@"Metal is unavailable on this device.");
   self.colorPixelFormat=MTLPixelFormatBGRA8Unorm;self.framebufferOnly=YES;self.clearColor=MTLClearColorMake(0,0,0,1);self.paused=YES;self.enableSetNeedsDisplay=YES;self.delegate=self;
+#if !TARGET_OS_OSX
+  self.userInteractionEnabled=NO;
+#endif
  }
  return self;
 }
 - (void)setVideoFrame:(NXVideoFrame *)frame {
  if(frame && frame!=_videoFrame){++_sourceFrames;if(_videoFrame && _videoFrame!=_nxLastDrawnPicture)++_overwrittenFrames;}
  _videoFrame=frame;
+#if TARGET_OS_OSX
  self.needsDisplay=YES;
+#else
+ [self setNeedsDisplay];
+#endif
 }
 - (void)drawInMTKView:(MTKView *)view {
  if(!_renderer || !_videoFrame)return;

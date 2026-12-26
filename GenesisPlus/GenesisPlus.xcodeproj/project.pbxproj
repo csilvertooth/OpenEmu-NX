@@ -559,6 +559,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 1DEB913A08733D840010E9CD /* Build configuration list for PBXNativeTarget "GenesisPlus" */;
 			buildPhases = (
+				4E584547454E444947455354 /* Engine digest */,
 				8D5B49AF048680CD000E48DA /* Resources */,
 				8D5B49B1048680CD000E48DA /* Sources */,
 				8D5B49B3048680CD000E48DA /* Frameworks */,
@@ -617,6 +618,23 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		4E584547454E444947455354 /* Engine digest */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/../Runtime/OpenEmu/engine-digest.py",
+			);
+			name = "Engine digest";
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/nx_engine_digest.h",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nmkdir -p \"$DERIVED_FILE_DIR\"\npython3 \"$SRCROOT/../Runtime/OpenEmu/engine-digest.py\" \"$DERIVED_FILE_DIR/nx_engine_digest.h\" genesisplus\n";
+		};
 		822C193E101EA4AF0034119F /* ShellScript */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -741,6 +759,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu99;
 				HEADER_SEARCH_PATHS = (
+					"$(DERIVED_FILE_DIR)",
 					"$(SRCROOT)/genplusgx_source",
 					"$(SRCROOT)/../Vendor/rcheevos/include",
 					"$(SRCROOT)/../Vendor/rcheevos/src",
@@ -769,6 +788,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu99;
 				HEADER_SEARCH_PATHS = (
+					"$(DERIVED_FILE_DIR)",
 					"$(SRCROOT)/genplusgx_source",
 					"$(SRCROOT)/../Vendor/rcheevos/include",
 					"$(SRCROOT)/../Vendor/rcheevos/src",

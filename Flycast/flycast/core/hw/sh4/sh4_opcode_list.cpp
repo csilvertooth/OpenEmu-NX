@@ -604,4 +604,3 @@ std::string disassemble_op(const char* tx1, u32 pc, u16 opcode)
 
 	return text + " ; " + regs;
 }
-

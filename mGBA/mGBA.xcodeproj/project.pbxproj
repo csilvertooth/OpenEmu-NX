@@ -658,6 +658,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 1DEB913A08733D840010E9CD /* Build configuration list for PBXNativeTarget "mGBA" */;
 			buildPhases = (
+				B3626A37B54D4B68A3084A11 /* Engine digest */,
 				8D5B49AF048680CD000E48DA /* Resources */,
 				8D5B49B1048680CD000E48DA /* Sources */,
 				8D5B49B3048680CD000E48DA /* Frameworks */,
@@ -710,6 +711,18 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		B3626A37B54D4B68A3084A11 /* Engine digest */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ("$(SRCROOT)/../Runtime/OpenEmu/engine-digest.py",);
+			name = "Engine digest";
+			outputPaths = ("$(DERIVED_FILE_DIR)/nx_engine_digest.h",);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "python3 \"$SRCROOT/../Runtime/OpenEmu/engine-digest.py\" \"$DERIVED_FILE_DIR/nx_engine_digest.h\" mgba\n";
+		};
 		82CAFD060FEDD57400CCDC7E /* ShellScript */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;

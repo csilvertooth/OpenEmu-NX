@@ -1467,7 +1467,19 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         if let editor{editor.string=formatted;editor.selectedRange=NSRange(location:start,length:max(0,end-start))}
     }
     @objc private func consoleChanged(){filterGames()}
-    private func tvSupported(_ id:String?)->Bool {["openemu.system.lynx","openemu.system.psx","openemu.system.snes","openemu.system.gb","openemu.system.gba","openemu.system.nes","openemu.system.fds","openemu.system.scd","openemu.system.sg","openemu.system.sms","openemu.system.gg","openemu.system.sg1000"].contains(id ?? "")}
+    private func tvSupported(_ id:String?)->Bool {[
+        "openemu.system.2600",
+        "openemu.system.7800",
+        "openemu.system.5200",
+        "openemu.system.atari8bit",
+        "openemu.system.intellivision",
+        "openemu.system.colecovision",
+        "openemu.system.odyssey2",
+        "openemu.system.pokemonmini",
+        "openemu.system.sv",
+        "openemu.system.vectrex",
+        "openemu.system.msx",
+        "openemu.system.n64","openemu.system.jaguar","openemu.system.32x","openemu.system.arcade","openemu.system.lynx","openemu.system.psx","openemu.system.snes","openemu.system.gb","openemu.system.gba","openemu.system.nes","openemu.system.fds","openemu.system.scd","openemu.system.sg","openemu.system.sms","openemu.system.gg","openemu.system.sg1000"].contains(id ?? "")}
     @objc private func selectShown() {
         guard !busy, !coreMode else { return }
         if remoteMode {
@@ -1619,7 +1631,7 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         return nil
     #else
         guard filtered.indices.contains(row) else{return nil};let rom=filtered[row]
-        switch column{case "send":return NSNumber(value:checked.contains(rom.objectID));case "game":return rom.game?.displayName;case "console":return consoleName(rom);default:if installed(rom){return "On Apple TV"};return tvSupported(rom.game?.system?.systemIdentifier) ? (rom.game?.system?.systemIdentifier == "openemu.system.snes" ? "Supported":"Experimental local"):"Not yet available"}
+        switch column{case "send":return NSNumber(value:checked.contains(rom.objectID));case "game":return rom.game?.displayName;case "console":return consoleName(rom);default:if installed(rom){return "On Apple TV"};return tvSupported(rom.game?.system?.systemIdentifier) ? (rom.game?.system?.systemIdentifier == "openemu.system.snes" ? "Supported":(rom.game?.system?.systemIdentifier == "openemu.system.arcade" ? "MAME / FBNeo":"Experimental local")):"Not yet available"}
     #endif
     }
     func tableView(_ tableView:NSTableView,willDisplayCell cell:Any,for tableColumn:NSTableColumn?,row:Int){
@@ -2134,6 +2146,8 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
         if ["openemu.system.scd","openemu.system.psx","openemu.system.dc"].contains(rom.game?.system?.systemIdentifier ?? "") {
             let check=Task.detached{try NXDiscBundle.packageHash(source)}
             sha=try await withTaskCancellationHandler(operation:{try await check.value},onCancel:{check.cancel()})
+        }else if rom.game?.system?.systemIdentifier=="openemu.system.arcade" {
+            sha=try await Task.detached{try NXDiscBundle.hashFile(source)}.value
         }else{sha=try await NetworkROMPreparation.shared.prepare(source:source,index:rom.archiveFileIndex?.intValue,retainedRoot:nil).sha256}
         guard stamp==fingerprint(rom) else{throw NXDeviceLink.error("The game changed while checking it. Try again.")}
         verifiedGames[rom.objectID]=(stamp,sha);return sha
@@ -2249,16 +2263,27 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
                     throw NXDeviceLink.error("Dreamcast needs a GDI file with its BIN and RAW tracks.")
                 }
                 if game.system?.systemIdentifier=="openemu.system.psx",source.pathExtension.lowercased() != "cue"{throw NXDeviceLink.error("PlayStation TV playback currently needs a CUE/BIN disc set. Choose its CUE file; CHD, ISO and playlists are not supported yet.")}
+                let arcade=game.system?.systemIdentifier=="openemu.system.arcade"
+                let driver=source.deletingPathExtension().lastPathComponent.lowercased()
                 let payload:URL,sha:String,size:Int
                 if disc {
                     let preparation = Task.detached { try NXDiscBundle.prepare(source) }
                     let prepared = try await withTaskCancellationHandler(operation: { try await preparation.value }, onCancel: { preparation.cancel() })
                     payload = prepared.url; sha = prepared.sha256; size = prepared.size
                 }
+                else if arcade {
+                    guard source.pathExtension.lowercased()=="zip",
+                          driver.range(of:"^[a-z0-9_]{1,32}$",options:.regularExpression) != nil else {
+                        throw NXDeviceLink.error("Use an FBNeo or MAME 0.289 ZIP with its original driver name.")
+                    }
+                    payload=source
+                    size=(try source.resourceValues(forKeys:[.fileSizeKey])).fileSize ?? 0
+                    sha=try await Task.detached{try NXDiscBundle.hashFile(source)}.value
+                }
                 else{let prepared=try await NetworkROMPreparation.shared.prepare(source:source,index:rom.archiveFileIndex?.intValue,retainedRoot:nil);payload=prepared.url;sha=prepared.sha256;size=(try payload.resourceValues(forKeys:[.fileSizeKey])).fileSize ?? 0}
                 defer{if disc{try? FileManager.default.removeItem(at:payload)}}
                 try Task.checkCancellation()
-                guard size>0,size<=(disc ? NXDiscBundle.maximum+32780:32*1024*1024) else{throw NXDeviceLink.error("Cartridges support up to 32 MB; Disc media sets support up to 2 GB.")}
+                guard size>0,size<=(disc ? NXDiscBundle.maximum+32780:(arcade ? 256 : game.system?.systemIdentifier == "openemu.system.n64" ? 64 : 32)*1024*1024) else{throw NXDeviceLink.error("Arcade ZIPs support up to 256 MB, N64 cartridges 64 MB, other cartridges 32 MB and discs 2 GB.")}
                 guard !stamp.isEmpty, stamp == fingerprint(rom) else { throw NXDeviceLink.error("The game changed while preparing it. Try again.") }
                 verifiedGames[rom.objectID] = (stamp, sha)
                 @MainActor func markProcessed() {
@@ -2276,7 +2301,8 @@ private final class NXTVLibraryTextCell:NSTextFieldCell {
                 if game.boxImage?.imageURL != nil && art.isEmpty{throw NXDeviceLink.error("The library cover could not be read. The game has not been sent; restore its artwork and try again.")}
                 guard art.count<=4*1024*1024 else{throw NXDeviceLink.error("Artwork exceeds 4 MB.")}
                 guard let system=game.system, self.tvSupported(system.systemIdentifier) else{throw NXDeviceLink.error("This TV core is not available yet.")}
-                let metadata:[String:Any] = ["id":sha,"name":game.displayName,"system":system.name,"systemIdentifier":system.systemIdentifier,"summary":String((game.gameDescription ?? "").prefix(8000)),"players":2,"rom":sha+"."+(["openemu.system.snes":"sfc","openemu.system.nes":"nes","openemu.system.fds":"fds","openemu.system.psx":"nxdisc","openemu.system.dc":"nxdisc","openemu.system.lynx":"lnx","openemu.system.scd":"nxdisc","openemu.system.sg":"md","openemu.system.sms":"sms","openemu.system.gg":"gg","openemu.system.sg1000":"sg","openemu.system.gb":"gb","openemu.system.gba":"gba"][system.systemIdentifier] ?? "rom")]
+                var metadata:[String:Any] = ["id":sha,"name":game.displayName,"system":system.name,"systemIdentifier":system.systemIdentifier,"summary":String((game.gameDescription ?? "").prefix(8000)),"players":arcade ? 1:2,"rom":sha+"."+(["openemu.system.arcade":"zip","openemu.system.snes":"sfc","openemu.system.nes":"nes","openemu.system.fds":"fds","openemu.system.psx":"nxdisc","openemu.system.dc":"nxdisc","openemu.system.lynx":"lnx","openemu.system.scd":"nxdisc","openemu.system.sg":"md","openemu.system.sms":"sms","openemu.system.gg":"gg","openemu.system.sg1000":"sg","openemu.system.gb":"gb","openemu.system.gba":"gba"][system.systemIdentifier] ?? "rom")]
+                if arcade {metadata["arcadeDriver"]=driver}
                 try Task.checkCancellation()
                 let capabilities=try await channel.request(["action":"begin","game":metadata,"rom_size":size,"art_size":art.count])
                 do{

@@ -1928,4 +1928,3 @@ sh4op(iNotImplemented)
 
 	throw SH4ThrownException(ctx->pc - 2, Sh4Ex_IllegalInstr);
 }
-

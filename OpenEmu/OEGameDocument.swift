@@ -212,6 +212,16 @@ final class OEGameDocument: NSDocument {
     /// True while the game is running. Read by the debug play test driver.
     var isPlaying: Bool { emulationStatus == .playing }
     private var saveStateForGameStart: OEDBSaveState?
+    private var arcadeFallback: OECorePlugin?
+
+    // Fresh launches use the last working core for this ROM, then the system
+    // preference. Explicit Play With and state restores bypass this policy.
+    static func arcadeLaunchOrder(preferred: String, previous: String?, installed: [String]) -> [String] {
+        let pair = ["org.openemu.MAME", "org.openemu.FBNeo"]
+        guard pair.contains(preferred) else { return [preferred] }
+        let first = previous.flatMap { pair.contains($0) && installed.contains($0) ? $0 : nil } ?? preferred
+        return [first] + pair.filter { $0 != first && installed.contains($0) }
+    }
     private var lastPlayStartDate: Date?
     private var lastSelectedDisplayModeOption: String?
     private var isMuted = false
@@ -349,7 +359,13 @@ final class OEGameDocument: NSDocument {
     
     private func setUpDocument(with saveState: OEDBSaveState) throws {
         do {
-            try setUpDocument(with: saveState.rom!, using: OECorePlugin.corePlugin(bundleIdentifier: saveState.coreIdentifier))
+            let savedCore = OECorePlugin.corePlugin(bundleIdentifier: saveState.coreIdentifier)
+            if saveState.rom?.game?.system?.systemIdentifier == "openemu.system.arcade", savedCore == nil {
+                throw NSError(domain: "OpenEmu.Arcade", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "Install \(saveState.coreIdentifier) to resume this arcade save."
+                ])
+            }
+            try setUpDocument(with: saveState.rom!, using: savedCore)
             saveStateForGameStart = saveState
         } catch {
             throw error
@@ -443,6 +459,14 @@ final class OEGameDocument: NSDocument {
         
         if corePlugin == nil {
             corePlugin = try? self.core(forSystem: systemPlugin)
+            if systemPlugin.systemIdentifier == "openemu.system.arcade", let preferred = corePlugin {
+                let plugins = OECorePlugin.corePlugins(forSystemIdentifier: systemPlugin.systemIdentifier)
+                let order = Self.arcadeLaunchOrder(preferred: preferred.bundleIdentifier,
+                                                   previous: rom.autosaveState?.coreIdentifier,
+                                                   installed: plugins.map { $0.bundleIdentifier })
+                corePlugin = plugins.first { $0.bundleIdentifier == order[0] } ?? preferred
+                arcadeFallback = plugins.first { $0.bundleIdentifier == order.dropFirst().first }
+            }
         }
         
         if corePlugin == nil {
@@ -705,7 +729,14 @@ final class OEGameDocument: NSDocument {
         // Before loading the ROM, check whether a newer cloud save exists.
         // This runs asynchronously; emulation proceeds after the check completes.
         performPreLaunchSyncCheckIfNeeded {
-            self.gameCoreManager?.loadROM(completionHandler: {
+            self.loadInitialROM(completionHandler: handler)
+        }
+    }
+
+    private func loadInitialROM(completionHandler handler: @escaping (Bool, Error?) -> Void) {
+        let fallback = arcadeFallback
+        arcadeFallback = nil
+        gameCoreManager?.loadROM(completionHandler: {
             self.gameCoreManager?.setupEmulation() { screenSize, aspectSize in
                 self.gameViewController.setScreenSize(screenSize, aspectSize: aspectSize)
                 
@@ -786,6 +817,29 @@ final class OEGameDocument: NSDocument {
                 handler(true, nil)
             }
         }, errorHandler: { error in
+            // The failed XPC manager closes its own helper after this callback.
+            // Retry once on a readable ROM rejection, never a crash or a state error.
+            if let fallback, self.saveStateForGameStart == nil,
+               let failure = error as? OEGameCoreErrorCodes, failure.code == .couldNotLoadROMError,
+               FileManager.default.isReadableFile(atPath: self.romFileURL.path) {
+                self.gameCoreManager = self.newGameCoreManager(with: fallback)
+                SentryService.setGameContext(gameName: self.rom.game?.displayName ?? "Unknown",
+                                             systemIdentifier: self.systemIdentifier,
+                                             coreIdentifier: fallback.bundleIdentifier)
+                self.windowControllers.forEach { $0.synchronizeWindowTitleWithDocumentName() }
+                self.loadInitialROM { success, retryError in
+                    if let failure = retryError as? OEGameCoreErrorCodes, failure.code == .couldNotLoadROMError {
+                        handler(false, NSError(domain: "OpenEmu.Arcade", code: 2, userInfo: [
+                            NSLocalizedDescriptionKey: "Neither MAME nor FBNeo could load this arcade ZIP.",
+                            NSLocalizedRecoverySuggestionErrorKey: "Check the original ZIP name, required ROMs, parent set and BIOS.",
+                            NSUnderlyingErrorKey: failure
+                        ]))
+                    } else {
+                        handler(success, retryError)
+                    }
+                }
+                return
+            }
             self.emulationStatus = .notSetup
             if let url = self.decompressedROMFileURL {
                 try? FileManager.default.removeItem(at: url)
@@ -806,7 +860,6 @@ final class OEGameDocument: NSDocument {
             // TODO: the setup completion handler shouldn't be the place where non-setup-related errors are handled!
             handler(false, error)
         })
-        } // end performPreLaunchSyncCheckIfNeeded
     }
     
     private func setUpGameCoreManager(using core: OECorePlugin, completionHandler: @escaping () -> Void) {

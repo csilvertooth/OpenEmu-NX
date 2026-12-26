@@ -1856,6 +1856,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 1DEB913A08733D840010E9CD /* Build configuration list for PBXNativeTarget "Nestopia" */;
 			buildPhases = (
+				3707EA6475B0AF563443FDA0 /* Generate Nestopia engine digest */,
 				8D5B49AF048680CD000E48DA /* Resources */,
 				8D5B49B1048680CD000E48DA /* Sources */,
 				8D5B49B3048680CD000E48DA /* Frameworks */,
@@ -1914,6 +1915,18 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		3707EA6475B0AF563443FDA0 /* Generate Nestopia engine digest */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = ("$(SRCROOT)/../Runtime/OpenEmu/engine-digest.py",);
+			name = "Generate Nestopia engine digest";
+			outputPaths = ("$(DERIVED_FILE_DIR)/nx_engine_digest.h",);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "python3 \"$SRCROOT/../Runtime/OpenEmu/engine-digest.py\" \"$DERIVED_FILE_DIR/nx_engine_digest.h\" nestopia\n";
+		};
 		82C9CA610F0846D40071460B /* ShellScript */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;

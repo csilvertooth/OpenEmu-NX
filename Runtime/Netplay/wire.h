@@ -5,6 +5,12 @@
 #include <stdexcept>
 namespace emu {
 using Bytes=std::vector<uint8_t>;
+// The session selects the limit. Never widen it based on received inputs.
+constexpr uint16_t MaxInput=0x3fff;
+inline uint16_t checkedInputLimit(uint16_t maxMask) {
+    if(maxMask>MaxInput)throw std::runtime_error("Invalid input limit");
+    return maxMask;
+}
 enum class Kind:uint16_t { Hello=1, Ready=2, Input=3, Hash=4, Done=5, Ack=6 };
 inline void append(Bytes &b,uint64_t v,unsigned n) { for(unsigned i=0;i<n;++i)b.push_back(uint8_t(v>>(8*i))); }
 struct Reader {

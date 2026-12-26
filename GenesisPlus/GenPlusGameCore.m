@@ -35,10 +35,20 @@
 #import <OpenGL/gl.h>
 
 #include "shared.h"
+#include "input_hw/gamepad.h"
 extern int nx_ym2612_canonical_snapshot;
 extern int nx_fm_snapshot(unsigned char *, int);
 extern int nx_system_snapshot(unsigned char *, int);
 extern int nx_system_snapshot_size(void);
+
+// The build writes this header from the engine sources. The network helper looks up
+// the symbol, so two players can tell that they run the same engine.
+#include "nx_engine_digest.h"
+__attribute__((visibility("default"), used)) const char *nx_engine_digest(void);
+const char *nx_engine_digest(void)
+{
+    return NX_ENGINE_DIGEST;
+}
 
 #define RC_CLIENT_SUPPORTS_HASH 1
 #include <rc_client.h>
@@ -798,6 +808,10 @@ static __weak GenPlusGameCore *_current;
     if(memcmp(p,"NXGP0001",8) || mainSize!=STATE_SIZE || blipSize!=blip_snapshot_size(snd.blips[0]) || data.length!=16+mainSize+extraSize+blipSize)return NO;
     const struct z80_irq_daisy_chain *daisy=Z80.daisy;
     if(!state_load((unsigned char *)p+16))return NO;Z80.daisy=daisy;
+    // state_load resets the pads. Drive their select lines again from the restored
+    // I/O registers, so a corrected frame reads the same buttons as the original.
+    if(input.system[0]==SYSTEM_GAMEPAD && input.dev[0]!=DEVICE_PAD2B)gamepad_1_write(io_reg[1],io_reg[4]);
+    if(input.system[1]==SYSTEM_GAMEPAD && input.dev[4]!=DEVICE_PAD2B)gamepad_2_write(io_reg[2],io_reg[5]);
     nx_fm_snapshot((unsigned char *)p+16+mainSize,1);nx_system_snapshot((unsigned char *)p+16+mainSize+12,1);
     return blip_snapshot_load(snd.blips[0],p+16+mainSize+extraSize,blipSize);
 }
