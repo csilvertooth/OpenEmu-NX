@@ -132,6 +132,24 @@ enum NXDeviceLink {
         }
     }
     static func error(_ message:String)->NSError { NSError(domain:"NXDeviceLink",code:1,userInfo:[NSLocalizedDescriptionKey:message]) }
+    static let gameErrorCodeKey="NXGameErrorCode"
+    static let remoteReplyKey="NXRemoteReply"
+    /// Rebuild a peer's refusal. Returns nil when the reply carries no error text.
+    static func replyError(_ reply:[String:Any])->NSError? {
+        guard let message=reply["error"] as? String else{return nil}
+        if reply["error_kind"] as? String=="authentication"{return authenticationError()}
+        var info:[String:Any]=[NSLocalizedDescriptionKey:message,remoteReplyKey:true]
+        // Older peers send text only.
+        if let code=reply["game_error"] as? String{info[gameErrorCodeKey]=code}
+        return NSError(domain:"NXDeviceLink",code:1,userInfo:info)
+    }
+    /// Mark a local failure to read the game being sent, keeping the original error.
+    static func sourceReadError(_ error:Error)->NSError {
+        let source=error as NSError
+        var info=source.userInfo
+        info[gameErrorCodeKey]="sourceRead"
+        return NSError(domain:source.domain,code:source.code,userInfo:info)
+    }
     static func connectionPermissionError(_ reason:NWPath.UnsatisfiedReason)->NSError? {
         guard reason == .localNetworkDenied else{return nil}
         return NSError(domain:"NXLocalNetwork",code:1,userInfo:[NSLocalizedDescriptionKey:"Local Network access is blocked. Open Local Network Settings, allow OpenEmu-NX, then return here. Your pairing is unchanged."])
@@ -369,6 +387,11 @@ enum NXPairing {
             pending=continuation;armTimeout(copying ? 25:60);send(object)
         }
     }
+    // Reads happen between windows, so a failure leaves no reply outstanding.
+    private func readSource(_ rom:FileHandle,_ count:Int)throws->Data? {
+        do {return try rom.read(upToCount:count)}
+        catch {throw NXDeviceLink.sourceReadError(error)}
+    }
     func uploadGame(rom: FileHandle, size: Int, artwork: Data, window: Int = 16, binary:Bool=false,
                     acknowledged: (Int) -> Void = { _ in }) async throws {
         guard (1...16).contains(window), size > 0 else { throw NXDeviceLink.error("Invalid upload size.") }
@@ -385,8 +408,8 @@ enum NXPairing {
                 if romOffset < size {
                     kind = "rom"
                     offset = romOffset
-                    guard let data = try rom.read(upToCount: min(limit, size - offset)), !data.isEmpty else {
-                        throw NXDeviceLink.error("The game changed while sending.")
+                    guard let data = try readSource(rom, min(limit, size - offset)), !data.isEmpty else {
+                        throw NXDeviceLink.sourceReadError(NXDeviceLink.error("The game changed while sending."))
                     }
                     bytes = data
                     romOffset += bytes.count
@@ -420,7 +443,7 @@ enum NXPairing {
             acknowledged(romOffset + artOffset)
         }
         try Task.checkCancellation()
-        guard try rom.read(upToCount: 1)?.isEmpty != false else { throw NXDeviceLink.error("The game changed while sending.") }
+        guard try readSource(rom, 1)?.isEmpty != false else { throw NXDeviceLink.sourceReadError(NXDeviceLink.error("The game changed while sending.")) }
     }
 
     private func send(_ object:[String:Any],completion:(@MainActor ()->Void)?=nil) {
@@ -468,9 +491,12 @@ enum NXPairing {
         }
         if let handler {
             Task {
-                let response:[String:Any]
+                var response:[String:Any]
                 do {response=try await handler(object)}
-                catch {response=["error":error.localizedDescription,"error_kind":NXDeviceLink.isAuthenticationFailure(error) ? "authentication":"operation"]}
+                catch {
+                    response=["error":error.localizedDescription,"error_kind":NXDeviceLink.isAuthenticationFailure(error) ? "authentication":"operation"]
+                    if let code=(error as NSError).userInfo[NXDeviceLink.gameErrorCodeKey] as? String{response["game_error"]=code}
+                }
                 let completion=afterReply
                 afterReply=nil
                 send(response,completion:completion)
@@ -479,7 +505,7 @@ enum NXPairing {
         } else {
             if let end = chunkEnds.popLast() {
                 if chunkError == nil, object["received"] as? Int != end {
-                    chunkError = NXDeviceLink.error(object["error"] as? String ?? "The Apple TV returned an unexpected upload offset.")
+                    chunkError = NXDeviceLink.replyError(object) ?? NXDeviceLink.error("The Apple TV returned an unexpected upload offset.")
                 }
                 if !chunkEnds.isEmpty { receiveHeader(); return }
                 if let error = chunkError {
@@ -494,7 +520,7 @@ enum NXPairing {
             }
             armTimeout(300)
             let continuation=pending;pending=nil
-            if let error=object["error"] as? String {continuation?.resume(throwing:object["error_kind"] as? String=="authentication" ? NXDeviceLink.authenticationError():NXDeviceLink.error(error))}else{continuation?.resume(returning:object)}
+            if let error=NXDeviceLink.replyError(object) {continuation?.resume(throwing:error)}else{continuation?.resume(returning:object)}
             receiveHeader()
         }
     }

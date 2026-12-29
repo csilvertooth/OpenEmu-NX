@@ -70,7 +70,9 @@ struct NXVideoUniforms {simd_float2 scale;uint32_t effect;float strength;};
  }];
  [command commit];return command;
 }
-- (NSDictionary *)statistics {uint64_t n=_presented.load();return @{@"presented":@(n),@"dropped":@(_dropped.load()),@"averageGPUms":@(n ? double(_gpuNS.load())/n/1e6:0),@"maxGPUms":@(double(_maxGPUNS.load())/1e6)};}
+- (NSDictionary *)statistics {uint64_t n=_presented.load();NSDictionary *values=@{@"presented":@(n),@"dropped":@(_dropped.load()),@"averageGPUms":@(n ? double(_gpuNS.load())/n/1e6:0),@"maxGPUms":@(double(_maxGPUNS.load())/1e6)};
+ return values;
+}
 @end
 @implementation NXMetalVideoView {
  NXMetalVideoRenderer *_renderer;
@@ -109,7 +111,8 @@ struct NXVideoUniforms {simd_float2 scale;uint32_t effect;float strength;};
  _renderer.scaleMode=_scaleMode;_renderer.shader=_shader;_renderer.zoom=_zoom;_renderer.displayAspect=_displayAspect;_renderer.shaderStrength=_shaderStrength;
  if([_renderer renderFrame:_videoFrame toTexture:drawable.texture drawable:drawable]){
   if(_videoFrame==_nxLastDrawnPicture)++_repeatFrames;else ++_uniqueFrames;
-  _nxLastDrawnPicture=_videoFrame;[self didEncodeVideoFrame];
+  _nxLastDrawnPicture=_videoFrame;
+  [self didEncodeVideoFrame];
  }
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {}

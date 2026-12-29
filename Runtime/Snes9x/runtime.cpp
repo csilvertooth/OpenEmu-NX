@@ -14,7 +14,7 @@
 #include "getset.h"
 #include <vector>
 #include <string>
-#include <memory>
+#include <utility>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -27,10 +27,7 @@ struct emu_runtime {
 };
 static emu_runtime *active = nullptr;
 static bool renderCurrentFrame = true;
-// Keep one initialized core available for another session of the same ROM.
-// Snes9x owns process globals. Reload ROMs through the initialized core,
-// as the native frontend does, rather than initializing global subsystems twice.
-static bool used = false;
+// Snes9x owns process globals. Reuse a healthy core between sessions.
 static emu_runtime *idle = nullptr;
 static std::vector<uint8_t> initialState;
 static std::string loadedROM;
@@ -48,12 +45,21 @@ static void samples(void *context) {
     if (!S9xMixSamples(reinterpret_cast<uint8 *>(r->audio.data() + start), count))
         r->failed = true;
 }
-static void cleanup(emu_runtime *r) {
+static void teardown() {
+    auto *r = active ? active : idle;
+    active = idle = nullptr;
+    loadedROM.clear();
+    initialState.clear();
+    if (!r) return;
+    GFX.Screen = nullptr;
     S9xSetSamplesAvailableCallback(nullptr, nullptr);
+    // Unmapping commits the pending port selection. Restore the startup default.
+    S9xSetController(1, CTL_NONE, 0, 0, 0, 0);
     S9xUnmapAllControls();
     if (r->graphics) S9xGraphicsDeinit();
     if (r->apu) S9xDeinitAPU();
     if (r->memory) Memory.Deinit();
+    delete r;
 }
 const char *emu_compatibility_id(void) { return NX_SNES_COMPATIBILITY_ID; }
 uint32_t emu_runtime_abi(void) { return EMU_RUNTIME_ABI; }
@@ -67,60 +73,32 @@ const char *emu_runtime_profile(void) {
         "snes9x-1.63-mp3-v1-abi1", "snes9x-1.63-mp4-v1-abi1", "snes9x-1.63-mp5-v1-abi1"};
     return profiles[active ? active->players : configuredPlayers()];
 }
-int32_t emu_create(uint32_t abi, const uint8_t *rom, uint32_t length, emu_runtime **out) {
-    if (!out) return EMU_ARGUMENT;
-    *out = nullptr;
-    if (abi != EMU_RUNTIME_ABI) return EMU_ABI;
-    if (!configuredPlayers()) return EMU_ARGUMENT;
-    if (!rom || !length) return EMU_ARGUMENT;
-    if (length > 8u*1024u*1024u) return EMU_ROM;
-    if (active) return EMU_BUSY;
-    if (idle && idle->players == configuredPlayers() && loadedROM == romIdentity(rom, length)) {
-        active = idle; idle = nullptr;
-        if (emu_state_restore(active, initialState.data(), uint32_t(initialState.size())) != EMU_OK) {
-            active->failed = true; cleanup(active); delete active; active = nullptr; return EMU_STATE;
-        }
-        *out = active; return EMU_OK;
-    }
-    if (idle) {
-        // Local play/identity discovery may have used another game. LoadROMMem
-        // performs the core's normal cartridge reset while allocations remain
-        // owned by this single idle core. No save bytes are imported here.
-        active = idle; idle = nullptr;
-        // Rewind the previous cartridge to its captured factory state first.
-        // Snes9x's cartridge reset intentionally preserves a few PPU/APU fields;
-        // allowing prior gameplay there would change the new initial hash.
-        if (emu_state_restore(active,initialState.data(),uint32_t(initialState.size()))!=EMU_OK) {
-            active->failed=true; cleanup(active); delete active; active=nullptr;
+#ifdef NX_LOCAL_SNES_CHECKS
+static bool failNextLoad = false;
+extern "C" void nx_test_fail_next_snes_load(void) { failNextLoad = true; }
+#endif
+
+static bool loadROM(const uint8_t *rom, uint32_t length) {
+#ifdef NX_LOCAL_SNES_CHECKS
+    if (std::exchange(failNextLoad, false)) return false;
+#endif
+    return Memory.LoadROMMem(rom, length);
+}
+
+static int32_t startCore(const uint8_t *rom, uint32_t length, unsigned players) {
+    const auto identity = romIdentity(rom, length);
+    const bool reload = idle != nullptr;
+    active = reload ? std::exchange(idle, nullptr) : new emu_runtime;
+    auto *r = active;
+    if (reload) {
+        // Rewind first. Cartridge reset preserves some PPU/APU fields, and
+        // prior gameplay must never affect the next game's initial hash.
+        if (emu_state_restore(r, initialState.data(), uint32_t(initialState.size())) != EMU_OK)
             return EMU_STATE;
-        }
-        active->players = configuredPlayers(); active->audio.clear();
-        if (!Memory.LoadROMMem(rom, length)) {
-            active->failed=true; cleanup(active); delete active; active=nullptr;
-            return EMU_ROM;
-        }
-        S9xSetController(0, CTL_JOYPAD, 0, 0, 0, 0);
-        if (active->players>2) S9xSetController(1, CTL_MP5, 1, 2, active->players>=4?3:-1, active->players>=5?4:-1);
-        else S9xSetController(1, CTL_JOYPAD, 1, 0, 0, 0);
-        if (active->players>2) S9xControlsSoftReset();
-        GFX.Screen=active->video.data();
-        active->state_size=16+S9xFreezeSize();
-        loadedROM=romIdentity(rom,length); initialState.resize(active->state_size);
-        if (emu_state_copy(active,initialState.data(),uint32_t(initialState.size()))!=EMU_OK) {
-            active->failed=true; cleanup(active); delete active; active=nullptr;
-            return EMU_INTERNAL;
-        }
-        *out=active; return EMU_OK;
-    }
-    if (used) return EMU_RESTART_REQUIRED;
-    if (length > 8u*1024u*1024u) return EMU_ROM;
-    std::unique_ptr<emu_runtime> r;
-    try {
-        r.reset(new emu_runtime);
-        r->players = configuredPlayers();
+        if (r->players == players && loadedROM == identity) return EMU_OK;
+    } else {
         r->video.resize(MAX_SNES_WIDTH * MAX_SNES_HEIGHT);
         r->audio.reserve(8192);
-        used = true;
         memset(&Settings, 0, sizeof(Settings));
         Settings.MouseMaster = Settings.SuperScopeMaster = true;
         Settings.MultiPlayer5Master = Settings.JustifierMaster = true;
@@ -136,42 +114,82 @@ int32_t emu_create(uint32_t abi, const uint8_t *rom, uint32_t length, emu_runtim
         Settings.BlockInvalidVRAMAccessMaster = true;
         Settings.HDMATimingHack = 100;
         Settings.MaxSpriteTilesPerLine = 34;
-        GFX.InfoString.clear(); GFX.InfoStringTimeout = 0;
+        GFX.InfoString.clear();
+        GFX.InfoStringTimeout = 0;
         S9xUnmapAllControls();
-        const char *keys[] = {"Up","Down","Left","Right","A","B","X","Y","L","R","Start","Select"};
-        for (int p=1; p<=5; ++p) for (int b=0; b<12; ++b) {
-            char command[32]; snprintf(command, sizeof(command), "Joypad%d %s", p, keys[b]);
-            S9xMapButton((p<<16)|b, S9xGetCommandT(command), false);
-        }
+        const char *keys[] = {"Up", "Down", "Left", "Right", "A", "B", "X", "Y", "L", "R", "Start", "Select"};
+        for (int p = 1; p <= 5; ++p)
+            for (int b = 0; b < 12; ++b) {
+                char command[32];
+                snprintf(command, sizeof(command), "Joypad%d %s", p, keys[b]);
+                S9xMapButton((p << 16) | b, S9xGetCommandT(command), false);
+            }
+        // Init unwinds on false, but its vector allocations can also throw.
+        r->memory = true;
         r->memory = Memory.Init();
         if (r->memory) r->apu = S9xInitAPU();
         if (r->apu) r->graphics = S9xGraphicsInit();
-        if (!r->graphics || !S9xInitSound(100)) { cleanup(r.get()); return EMU_INTERNAL; }
-        S9xSetSamplesAvailableCallback(samples, r.get());
-        if (!Memory.LoadROMMem(rom, length)) { cleanup(r.get()); return EMU_ROM; }
-        S9xSetController(0, CTL_JOYPAD, 0, 0, 0, 0);
-        if (r->players>2) S9xSetController(1, CTL_MP5, 1, 2, r->players>=4?3:-1, r->players>=5?4:-1);
-        else S9xSetController(1, CTL_JOYPAD, 1, 0, 0, 0);
-        // Commit multitap topology before the initial rollback snapshot. The core
-        // otherwise defers it until a latch edge, but restore resets it immediately.
-        if (r->players>2) S9xControlsSoftReset();
-        GFX.Screen = r->video.data();
-        r->state_size = 16 + S9xFreezeSize();
-        active = r.release();
-        loadedROM = romIdentity(rom, length);
-        initialState.resize(active->state_size);
-        if (emu_state_copy(active, initialState.data(), uint32_t(initialState.size())) != EMU_OK) {
-            cleanup(active); delete active; active = nullptr; return EMU_INTERNAL;
-        }
-        *out = active;
-        return EMU_OK;
-    } catch (...) { if (r) cleanup(r.get()); return EMU_INTERNAL; }
+        if (!r->graphics || !S9xInitSound(100)) return EMU_INTERNAL;
+        S9xSetSamplesAvailableCallback(samples, r);
+    }
+    r->players = players;
+    if (!loadROM(rom, length)) return EMU_ROM;
+
+    // Snes9x serializes the inactive multitap mappings too. Start each
+    // cartridge with the controls from the first power-on in this process.
+    static const SControlSnapshot powerOnControls = [] {
+        SControlSnapshot controls{};
+        S9xControlPreSaveState(&controls);
+        return controls;
+    }();
+    auto controls = powerOnControls;
+    S9xControlPostLoadState(&controls);
+    S9xSetController(0, CTL_JOYPAD, 0, 0, 0, 0);
+    if (players > 2)
+        S9xSetController(1, CTL_MP5, 1, 2, players >= 4 ? 3 : -1, players >= 5 ? 4 : -1);
+    else
+        S9xSetController(1, CTL_JOYPAD, 1, 0, 0, 0);
+    // Commit controller changes before capture instead of waiting for a latch edge.
+    if (reload || players > 2) S9xControlsSoftReset();
+    GFX.Screen = r->video.data();
+    r->state_size = 16 + S9xFreezeSize();
+    loadedROM = identity;
+    initialState.resize(r->state_size);
+    if (emu_state_copy(r, initialState.data(), r->state_size) != EMU_OK) return EMU_INTERNAL;
+    return EMU_OK;
+}
+
+int32_t emu_create(uint32_t abi, const uint8_t *rom, uint32_t length, emu_runtime **out) {
+    if (!out) return EMU_ARGUMENT;
+    *out = nullptr;
+    if (abi != EMU_RUNTIME_ABI) return EMU_ABI;
+    const unsigned players = configuredPlayers();
+    if (!players) return EMU_ARGUMENT;
+    if (!rom || !length) return EMU_ARGUMENT;
+    if (length > 8u * 1024u * 1024u) return EMU_ROM;
+    if (active) return EMU_BUSY;
+    int32_t result;
+    try {
+        result = startCore(rom, length, players);
+    } catch (...) {
+        result = EMU_INTERNAL;
+    }
+    if (result != EMU_OK || active->failed) {
+        teardown();
+        return result == EMU_OK ? EMU_INTERNAL : result;
+    }
+    *out = active;
+    return EMU_OK;
 }
 uint32_t emu_frame_duration_us(emu_runtime *r) { return valid(r) && Settings.PAL ? 19997u : 16639u; }
 void emu_destroy(emu_runtime *r) {
     if (!r || r != active) return;
-    if (r->failed) { cleanup(r); active = nullptr; delete r; return; }
-    idle = r; active = nullptr;
+    if (r->failed) {
+        teardown();
+        return;
+    }
+    idle = r;
+    active = nullptr;
 }
 int32_t emu_step(emu_runtime *r, uint16_t p1, uint16_t p2, emu_frame *out) {
     const uint16_t pads[]={p1,p2};

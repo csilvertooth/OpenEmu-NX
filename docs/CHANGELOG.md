@@ -1,3 +1,12 @@
+# 0.9.3 (153)
+
+- Sending many games to another device no longer stops at the first one it can't use. Those games are skipped, and a list at the end shows each name, ZIP and reason.
+- **Cores & BIOS** shows at a glance which cores need a BIOS file and which are missing one. A checkbox shows only the cores with missing BIOS files.
+
+Requires an Apple Silicon Mac running macOS 14 or later. Network Play is experimental. Games and BIOS files are not included.
+
+tvOS coming soon.
+
 # 0.9.2 (152)
 
 - Arcade games choose the core that works. If MAME or FBNeo can't load a game's ZIP, OpenEmu-NX tries the other one when both are installed, and remembers which one worked.

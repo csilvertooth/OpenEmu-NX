@@ -147,7 +147,7 @@ static NSDictionary *openRuntime(NSDictionary *settings,unsigned players,bool fi
   rom=readFile(str(settings[@"rom"]));romHash=hash(rom);
  }
  int status=emu_create(EMU_RUNTIME_ABI,portable?nullptr:rom.data(),uint32_t(rom.size()),&core);
- if(status==EMU_RESTART_REQUIRED)throw std::runtime_error("The previous game core could not be released. Reopen OpenEmu-NX, then join again; the downloaded game and saves are preserved.");
+ if(status==EMU_RESTART_REQUIRED)throw std::runtime_error("The previous game core could not be released. Return to the library and join again. Your downloaded game and saves are preserved.");
  check(status);
  uint32_t size=0;check(emu_state_size(core,&size));state.assign(size,0);check(emu_state_copy(core,state.data(),size));
  if(nxRuntime.usesDelay)mode=!nxRuntime.usesDelay(core)?"rollback-v3":usesPads(system)?"delay-pad-v1":"delay-v2";
@@ -369,7 +369,8 @@ static std::atomic<unsigned> rollbackCount{0},rollbackFrames{0},rollbackDepth{0}
 static PresentationClock videoClock;
 static std::atomic<uint64_t> discardedPictures{0};
 static std::atomic<uint64_t> streamGaps{0},streamFrames{0},recoveredAudio{0},unrecoveredAudio{0};
-struct QueuedPicture {Bytes pixels;unsigned width,height,frame;std::string role;double sample,deadline;};
+struct QueuedPicture {Bytes pixels;unsigned width,height,frame;std::string role;double sample,deadline;
+};
 struct Presentation {
  std::mutex mutex;
  std::deque<QueuedPicture> pictures;
