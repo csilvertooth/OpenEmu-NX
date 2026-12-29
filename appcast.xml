@@ -7,6 +7,17 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Signed OpenEmu-NX releases.</description>
     <language>en</language>
     <item>
+      <title>OpenEmu-NX 0.9.3</title>
+      <link>https://github.com/csilvertooth/OpenEmu-NX/releases/tag/v0.9.3</link>
+      <description>Sending many games to another device no longer stops at the first one it can't use: those games are skipped and listed at the end with the reason. Cores &amp; BIOS shows which cores need a BIOS file and which are missing one, with a checkbox to show only those. tvOS coming soon.</description>
+      <pubDate>Mon, 28 Dec 2026 20:14:49 -0700</pubDate>
+      <sparkle:version>153</sparkle:version>
+      <sparkle:shortVersionString>0.9.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/csilvertooth/OpenEmu-NX/releases/download/v0.9.3/OpenEmu-NX-0.9.3.dmg" length="58678390" type="application/octet-stream" sparkle:edSignature="wEV8uSH7EFew7E3u4CCEDTJSn3ooNDzt7l4ZqDhdAnlfrGf0mqMHr+jgl5Y+QMEkNqkwH8tw0/f53pHhri5pDw=="></enclosure>
+    </item>
+    <item>
       <title>OpenEmu-NX 0.9.2</title>
       <link>https://github.com/csilvertooth/OpenEmu-NX/releases/tag/v0.9.2</link>
       <description>Arcade games choose the core that works: if MAME or FBNeo can't load a ZIP, OpenEmu-NX tries the other when both are installed. Clearer help when importing loose arcade files. Network Play handles more kinds of games and controllers and checks that both players' systems match. NES, Genesis and GBA link games need 0.9.2 on every Mac. tvOS coming soon.</description>
@@ -143,6 +154,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: /i3XeX7s/42+RX0tvoBssOeO7j4ecMUU/xZZdRxm+b1ja+gNQkxfaSRPzZvaxxsMpBiQEbePe5i1FNst4BXvAA==
-length: 12691
+edSignature: TIk89AVbqyiGAKP+IHLesN+hFWlpXaVKp2QcSlJlq4/bTQjWiXT24YHMztf3QDo3flLV7opZL1vSLKa4nP7kAg==
+length: 13749
 -->
